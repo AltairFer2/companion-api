@@ -1,0 +1,34 @@
+# Secretos y configuración local: nunca se suben
+.env
+.env.*
+!.env.*.example
+*.pem
+*.key
+*serviceAccount*.json
+*firebase-adminsdk*.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+build/
+dist/
+
+# Herramientas
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Datos locales
+*.sqlite3
+*.log
+respaldos/
+
+# Editores y sistema
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store
