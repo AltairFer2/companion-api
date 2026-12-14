@@ -1,0 +1,460 @@
+"""La venta de mostrador, de punta a punta."""
+
+import uuid
+from typing import Any
+
+import pytest
+from django.db import connection
+
+from common import testing
+from common.constants import EVENT_PENDING
+from common.events import EVENT_TYPE_IDS, SALE_COMPLETED
+from common.permissions import ROLE_ADMIN, ROLE_CASHIER, ROLE_VIEWER, ROLE_WAREHOUSE
+from common.testing import Actor, acting_as
+
+pytestmark = pytest.mark.django_db
+
+UNIT_PIECE = 1
+UNIT_KILOGRAM = 2
+TAX_TYPE_VAT = 1
+STATE_COMPLETED = 1
+STATE_CANCELLED = 2
+
+
+def _attach_device(actor: Actor, owner: Actor, series: str = "A") -> dict[str, Any]:
+    """Enrola un dispositivo y liga a él la sesión de `actor`."""
+    device = owner.post(
+        "/devices/",
+        {
+            "name": f"Caja {series}",
+            "branch_id": str(owner.branch_id),
+            "platform": "android",
+            "series": series,
+        },
+    ).data
+    grant = actor.post(
+        "/auth/device/", {"device_id": device["id"], "device_credential": device["credential"]}
+    )
+    assert grant.status_code == 200, grant.data
+    actor.use(grant.data)
+    return dict(device)
+
+
+def _variant(
+    owner: Actor, sku: str, price: str, *, taxed: bool = True, unit: int = UNIT_PIECE
+) -> str:
+    taxes = owner.get("/taxes/").data["results"]
+    if taxed and not taxes:
+        taxes = [
+            owner.post(
+                "/taxes/", {"name": "IVA 16 %", "tax_type_id": TAX_TYPE_VAT, "rate": "16"}
+            ).data
+        ]
+    product = owner.post(
+        "/products/",
+        {
+            "name": f"Producto {sku}",
+            "unit_id": unit,
+            "tax_ids": [taxes[0]["id"]] if taxed else [],
+            "variants": [{"sku": sku, "price": price, "cost": "10"}],
+        },
+    )
+    assert product.status_code == 201, product.data
+    return str(product.data["variants"][0]["id"])
+
+
+def _method(actor: Actor, name: str = "Efectivo") -> str:
+    methods = actor.get("/payment-methods/").data["results"]
+    return str(next(method["id"] for method in methods if method["name"] == name))
+
+
+@pytest.fixture
+def seller(owner: Actor) -> Actor:
+    """El propietario, con su sesión ligada a un dispositivo enrolado."""
+    _attach_device(owner, owner)
+    return owner
+
+
+def test_a_sale_with_two_lines_and_taxes_is_recorded_whole(seller: Actor) -> None:
+    notebook = _variant(seller, "CUA", "116.00")
+    book = _variant(seller, "LIB", "50.00", taxed=False)
+
+    response = seller.post(
+        "/sales/",
+        {
+            "lines": [
+                {"variant_id": notebook, "quantity": "2"},
+                {"variant_id": book, "quantity": "1", "discount": "5.00"},
+            ],
+            "payments": [{"payment_method": _method(seller), "amount": "300.00"}],
+        },
+    )
+
+    assert response.status_code == 201, response.data
+    sale = response.data
+    assert sale["folio"] == "A-000001"
+    assert sale["state_id"] == STATE_COMPLETED
+    assert (sale["subtotal"], sale["tax_total"], sale["discount_total"]) == (
+        "245.00",
+        "32.00",
+        "5.00",
+    )
+    assert (sale["total"], sale["paid_total"], sale["change"]) == ("277.00", "300.00", "23.00")
+    assert sale["seller_id"] == str(seller.user_id)
+    assert sale["branch_id"] == str(seller.branch_id)
+
+    first, second = sale["lines"]
+    assert (first["description"], first["unit_price"], first["tax"], first["total"]) == (
+        "Producto CUA",
+        "116.00",
+        "32.00",
+        "232.00",
+    )
+    assert [(tax["rate"], tax["amount"]) for tax in first["taxes"]] == [("16.0000", "32.00")]
+    assert (second["discount"], second["tax"], second["total"], second["taxes"]) == (
+        "5.00",
+        "0.00",
+        "45.00",
+        [],
+    )
+    assert sale["payments"][0]["payment_method_name"] == "Efectivo"
+
+    # El evento quedó pendiente de publicar, en la misma transacción, y solo lleva el id.
+    with acting_as(seller.tenant_id), connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT id_tipo_evento_fk, id_estado_evento_fk, id_registro_origen::text, "
+            "contenido::text FROM sis.sis_evento_pendiente"
+        )
+        events = cursor.fetchall()
+    assert [(row[0], row[1], row[2]) for row in events] == [
+        (EVENT_TYPE_IDS[SALE_COMPLETED], EVENT_PENDING, sale["id"])
+    ]
+    assert events[0][3] == f'{{"id_venta": "{sale["id"]}"}}'
+
+
+def test_the_price_comes_from_the_catalog_not_from_the_client(seller: Actor) -> None:
+    variant = _variant(seller, "CUA", "116.00")
+
+    sale = seller.post(
+        "/sales/",
+        {
+            "lines": [
+                {"variant_id": variant, "quantity": "1", "unit_price": "1.00", "total": "1.00"}
+            ],
+            "payments": [{"payment_method": _method(seller), "amount": "116.00"}],
+            "total": "1.00",
+        },
+    ).data
+
+    assert sale["total"] == "116.00"
+    assert sale["lines"][0]["unit_price"] == "116.00"
+
+
+def test_the_sale_keeps_the_price_photo_after_the_catalog_changes(seller: Actor) -> None:
+    variant = _variant(seller, "CUA", "116.00")
+    sale = seller.post(
+        "/sales/",
+        {
+            "lines": [{"variant_id": variant, "quantity": "1"}],
+            "payments": [{"payment_method": _method(seller), "amount": "116.00"}],
+        },
+    ).data
+
+    seller.patch(f"/variants/{variant}/", {"price": "200.00"})
+
+    stored = seller.get(f"/sales/{sale['id']}/").data
+    assert stored["total"] == "116.00"
+    assert stored["lines"][0]["unit_price"] == "116.00"
+
+
+def test_taxes_are_added_when_prices_do_not_include_them(seller: Actor) -> None:
+    seller.put("/properties/precios_incluyen_impuesto/", {"value": "no"})
+    variant = _variant(seller, "CUA", "100.00")
+
+    sale = seller.post(
+        "/sales/",
+        {
+            "lines": [{"variant_id": variant, "quantity": "1"}],
+            "payments": [{"payment_method": _method(seller), "amount": "116.00"}],
+        },
+    ).data
+
+    assert (sale["subtotal"], sale["tax_total"], sale["total"]) == ("100.00", "16.00", "116.00")
+
+
+def test_folios_follow_the_series_of_each_device(seller: Actor) -> None:
+    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    body = {
+        "lines": [{"variant_id": variant, "quantity": "1"}],
+        "payments": [{"payment_method": _method(seller), "amount": "10.00"}],
+    }
+    other_register = testing.login(seller.email)
+    _attach_device(other_register, seller, "B")
+
+    folios = [
+        seller.post("/sales/", body).data["folio"],
+        seller.post("/sales/", body).data["folio"],
+        other_register.post("/sales/", body).data["folio"],
+    ]
+
+    assert folios == ["A-000001", "A-000002", "B-000001"]
+
+
+def test_resending_a_sale_does_not_duplicate_it(seller: Actor) -> None:
+    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    body = {
+        "id": str(uuid.uuid7()),
+        "lines": [{"variant_id": variant, "quantity": "1"}],
+        "payments": [{"payment_method": _method(seller), "amount": "10.00"}],
+    }
+    key = str(uuid.uuid4())
+
+    first = seller.post("/sales/", body, **{"Idempotency-Key": key})
+    again = seller.post("/sales/", body, **{"Idempotency-Key": key})
+
+    assert first.status_code == 201
+    assert first.data["id"] == body["id"]
+    assert again.status_code == 200
+    assert again.data["folio"] == first.data["folio"]
+    assert seller.get("/sales/").data["count"] == 1
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"lines": []}, "datos_invalidos"),
+        ({"payments": []}, "datos_invalidos"),
+        ({"payments": [{"amount": "9.99"}]}, "pago_insuficiente"),
+        ({"lines": [{"quantity": "1.5"}]}, "venta_invalida"),
+        ({"lines": [{"quantity": "0"}]}, "datos_invalidos"),
+        ({"lines": [{"quantity": "1", "discount": "10.01"}]}, "venta_invalida"),
+        ({"lines": [{"quantity": "1", "variant_id": str(uuid.uuid7())}]}, "no_encontrado"),
+        ({"customer_id": str(uuid.uuid7())}, "no_encontrado"),
+    ],
+)
+def test_invalid_sales_are_rejected_and_nothing_is_stored(
+    seller: Actor, change: dict[str, Any], code: str
+) -> None:
+    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    method = _method(seller)
+    body: dict[str, Any] = {
+        "lines": [{"variant_id": variant, "quantity": "1"}],
+        "payments": [{"payment_method": method, "amount": "10.00"}],
+    }
+    for key, value in change.items():
+        if key in ("lines", "payments") and value:
+            body[key] = [{**body[key][0], **value[0]}]
+        else:
+            body[key] = value
+
+    response = seller.post("/sales/", body)
+
+    assert response.status_code in (400, 404, 422), response.data
+    assert response.data["code"] == code
+    assert seller.get("/sales/").data["count"] == 0
+    with acting_as(seller.tenant_id), connection.cursor() as cursor:
+        cursor.execute("SELECT count(*) FROM sis.sis_evento_pendiente")
+        assert cursor.fetchone() == (0,)
+
+
+def test_change_is_only_given_from_cash(seller: Actor) -> None:
+    variant = _variant(seller, "CUA", "100.00", taxed=False)
+    cash, card = _method(seller), _method(seller, "Tarjeta")
+    lines = [{"variant_id": variant, "quantity": "1"}]
+
+    card_only = seller.post(
+        "/sales/", {"lines": lines, "payments": [{"payment_method": card, "amount": "150.00"}]}
+    )
+    mixed = seller.post(
+        "/sales/",
+        {
+            "lines": lines,
+            "payments": [
+                {"payment_method": card, "amount": "60.00", "reference": "AUT-123"},
+                {"payment_method": cash, "amount": "50.00"},
+            ],
+        },
+    )
+
+    assert card_only.status_code == 422
+    assert card_only.data["code"] == "venta_invalida"
+    assert mixed.status_code == 201
+    assert (mixed.data["paid_total"], mixed.data["change"]) == ("110.00", "10.00")
+    assert len(mixed.data["payments"]) == 2
+
+
+def test_products_sold_by_weight_accept_decimals(seller: Actor) -> None:
+    variant = _variant(seller, "QUESO", "187.90", taxed=False, unit=UNIT_KILOGRAM)
+
+    sale = seller.post(
+        "/sales/",
+        {
+            "lines": [{"variant_id": variant, "quantity": "0.335"}],
+            "payments": [{"payment_method": _method(seller), "amount": "62.95"}],
+        },
+    )
+
+    assert sale.status_code == 201, sale.data
+    assert sale.data["lines"][0]["quantity"] == "0.335"
+    assert sale.data["total"] == "62.95"
+
+
+def test_selling_needs_a_session_attached_to_a_device(owner: Actor) -> None:
+    variant = _variant(owner, "CUA", "10.00", taxed=False)
+
+    response = owner.post(
+        "/sales/",
+        {
+            "lines": [{"variant_id": variant, "quantity": "1"}],
+            "payments": [{"payment_method": _method(owner), "amount": "10.00"}],
+        },
+    )
+
+    assert response.status_code == 422
+    assert response.data["code"] == "dispositivo_requerido"
+
+
+def test_cancelling_changes_the_state_and_keeps_the_lines(seller: Actor) -> None:
+    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    sale = seller.post(
+        "/sales/",
+        {
+            "lines": [{"variant_id": variant, "quantity": "1"}],
+            "payments": [{"payment_method": _method(seller), "amount": "10.00"}],
+        },
+    ).data
+
+    no_reason = seller.post(f"/sales/{sale['id']}/cancel/", {})
+    cancelled = seller.post(f"/sales/{sale['id']}/cancel/", {"reason": "Se cobró dos veces"})
+    again = seller.post(f"/sales/{sale['id']}/cancel/", {"reason": "Otra vez"})
+
+    assert no_reason.status_code == 400
+    assert cancelled.status_code == 200, cancelled.data
+    assert cancelled.data["state_id"] == STATE_CANCELLED
+    assert cancelled.data["cancellation_reason"] == "Se cobró dos veces"
+    assert cancelled.data["cancelled_at"] is not None
+    assert len(cancelled.data["lines"]) == 1
+    assert again.status_code == 409
+    assert again.data["code"] == "venta_ya_cancelada"
+    assert seller.get("/sales/", state_id=STATE_CANCELLED).data["count"] == 1
+
+
+def test_a_sale_cannot_be_edited_or_deleted(seller: Actor) -> None:
+    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    sale = seller.post(
+        "/sales/",
+        {
+            "lines": [{"variant_id": variant, "quantity": "1"}],
+            "payments": [{"payment_method": _method(seller), "amount": "10.00"}],
+        },
+    ).data
+
+    # El permiso se evalúa antes que el método: una acción sin permiso declarado queda cerrada.
+    rejected = (403, 405)
+    assert seller.patch(f"/sales/{sale['id']}/", {"notes": "x"}).status_code in rejected
+    assert seller.put(f"/sales/{sale['id']}/", {"notes": "x"}).status_code in rejected
+    assert seller.delete(f"/sales/{sale['id']}/").status_code in rejected
+    assert seller.post(f"/sales/{sale['id']}/reactivate/", {}).status_code == 404
+    assert seller.get(f"/sales/{sale['id']}/").data["notes"] == sale["notes"]
+
+
+@pytest.mark.parametrize(
+    ("role", "can_view", "can_sell", "can_cancel"),
+    [
+        (ROLE_ADMIN, True, True, True),
+        (ROLE_CASHIER, True, True, False),
+        (ROLE_VIEWER, True, False, False),
+        (ROLE_WAREHOUSE, False, False, False),
+    ],
+)
+def test_permissions_by_role(
+    seller: Actor, role: str, can_view: bool, can_sell: bool, can_cancel: bool
+) -> None:
+    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    method = _method(seller)
+    body = {
+        "lines": [{"variant_id": variant, "quantity": "1"}],
+        "payments": [{"payment_method": method, "amount": "10.00"}],
+    }
+    existing = seller.post("/sales/", body).data
+    member = testing.invite(seller, f"{uuid.uuid4().hex[:6]}@example.com", role)
+    _attach_device(member, seller, "M")
+
+    assert member.get("/sales/").status_code == (200 if can_view else 403)
+    assert member.post("/sales/", body).status_code == (201 if can_sell else 403)
+    cancel = member.post(f"/sales/{existing['id']}/cancel/", {"reason": "Prueba"})
+    assert cancel.status_code == (200 if can_cancel else 403)
+
+
+def test_a_cashier_limited_to_a_branch_cannot_sell_in_another(seller: Actor) -> None:
+    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    north = seller.post("/branches/", {"name": "Norte", "code": "NTE", "time_zone_id": 1}).data
+    roles = seller.get("/roles/").data["results"]
+    cashier_role = next(role["id"] for role in roles if role["name"] == ROLE_CASHIER)
+    seller.post(
+        "/invitations/",
+        {"email": "norte@example.com", "role": cashier_role, "branch_id": north["id"]},
+    )
+    cashier = testing.login("norte@example.com")
+    _attach_device(cashier, seller, "C")
+
+    response = cashier.post(
+        "/sales/",
+        {
+            "lines": [{"variant_id": variant, "quantity": "1"}],
+            "payments": [{"payment_method": _method(cashier), "amount": "10.00"}],
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.data["code"] == "sucursal_no_permitida"
+
+
+def test_one_business_never_reaches_the_sales_of_another(seller: Actor, other_owner: Actor) -> None:
+    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    sale = seller.post(
+        "/sales/",
+        {
+            "lines": [{"variant_id": variant, "quantity": "1"}],
+            "payments": [{"payment_method": _method(seller), "amount": "10.00"}],
+        },
+    ).data
+    _attach_device(other_owner, other_owner)
+
+    assert other_owner.get("/sales/").data["count"] == 0
+    assert other_owner.get(f"/sales/{sale['id']}/").status_code == 404
+    assert other_owner.post(f"/sales/{sale['id']}/cancel/", {"reason": "x"}).status_code == 404
+    # Ni vender una variante ajena ni cobrar con una forma de pago ajena.
+    foreign_variant = other_owner.post(
+        "/sales/",
+        {
+            "lines": [{"variant_id": variant, "quantity": "1"}],
+            "payments": [{"payment_method": _method(other_owner), "amount": "10.00"}],
+        },
+    )
+    assert foreign_variant.status_code == 404
+    own_variant = _variant(other_owner, "PROPIO", "10.00", taxed=False)
+    foreign_method = other_owner.post(
+        "/sales/",
+        {
+            "lines": [{"variant_id": own_variant, "quantity": "1"}],
+            "payments": [{"payment_method": _method(seller), "amount": "10.00"}],
+        },
+    )
+    assert foreign_method.status_code == 400
+
+    with acting_as(other_owner.tenant_id), connection.cursor() as cursor:
+        cursor.execute("SELECT count(*) FROM ope.ope_venta")
+        assert cursor.fetchone() == (0,)
+        cursor.execute("SELECT count(*) FROM ope.ope_venta_partida")
+        assert cursor.fetchone() == (0,)
+
+
+def test_every_business_starts_with_its_payment_methods(owner: Actor, other_owner: Actor) -> None:
+    methods = owner.get("/payment-methods/").data["results"]
+
+    assert [method["name"] for method in methods] == ["Efectivo", "Tarjeta", "Transferencia"]
+    assert owner.get("/payment-methods/").data["count"] == 3
+    added = owner.post("/payment-methods/", {"name": "Vales", "payment_type_id": 4})
+    assert added.status_code == 201
+    assert other_owner.get("/payment-methods/").data["count"] == 3
