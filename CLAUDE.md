@@ -35,7 +35,7 @@ Además:
 
 Las dictó el propietario y no se cambian sin que él lo pida. El detalle está en `docs/convenciones-bd.md`.
 
-- Todo en español: esquemas, tablas, columnas, restricciones y valores de catálogo.
+- Todo en español y en minúsculas: esquemas, tablas, columnas, restricciones y valores guardados.
 - Cuatro esquemas: `cat` (catálogos), `sis` (propiedades del sistema), `ope` (operación) y `aud` (bitácora).
 - Tablas `<esquema>_<tabla>`. Llave primaria `id_<tabla>_pk`. Llaves foráneas `id_<tabla>_fk`. Restricciones `<tabla>_pk` y `<tabla>_fk<n>`.
 - Siempre normalizada. Los estados y tipos son tablas de `cat`.
@@ -44,13 +44,18 @@ Las dictó el propietario y no se cambian sin que él lo pida. El detalle está 
 - **Nunca se borra.** Se inactiva con `id_estatus_fk`. La conexión de la API no tiene permiso de `DELETE`.
 - **Sin índices** hasta que una tabla pase de un millón de registros.
 - Tres usuarios de base de datos: supervisor, lectura y actualización, y solo lectura. La API usa el segundo y PowerSync el tercero. Todo por variables de entorno.
-- La estructura se escribe en SQL dentro de `db/migrations/`. No se usan las migraciones automáticas de Django.
+- La estructura se escribe en SQL dentro de `migraciones/`, con un archivo numerado por cada commit que cambie la base. Mientras el cambio no tenga commit se sigue editando el mismo archivo; con commit, ya no se edita. Las reglas están en `migraciones/README.md`. No se usan las migraciones automáticas de Django.
+- **La información sensible se cifra dos veces**, en la API y antes de guardar: con la llave maestra de la variable de entorno `COMPANION_LLAVE_MAESTRA` y con la llave de rotación vigente de `sis_llave_cifrado`. Un dato cifrado se llama `<dato>_cifrado`. Nunca se guarda un dato sensible en claro, ni la llave maestra en la base, en un archivo o en un registro de errores.
+- La bitácora guarda un registro del antes y otro del después de cada cambio. La API los entrega juntos.
+- La hora de los servidores es siempre UTC-6.
+- La base de `dev` es local. La de `test` vivirá en la nube.
 
 ## Lo que no se debe hacer
 
-- No tocar `mitsu_asistente` ni su código.
+- No tocar `mitsu_asistente` ni su código hasta que el propietario lo pida.
 - No modificar el proyecto de WhatsApp sin un plan aprobado por el propietario.
 - No trabajar nada del DWH.
+- No dejar un módulo a medias: el objetivo es el sistema completo y funcional, no un esqueleto.
 - No agregar facturación electrónica, CFDI ni integración con un PAC.
 - No crear scripts ni infraestructura de despliegue.
 - No reportar éxito sin haber corrido las pruebas.
