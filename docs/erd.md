@@ -63,6 +63,29 @@ Los puntos P1 a P9 ya están confirmados. Los nuevos de las convenciones (N1 a N
 
 M7 (alcance del esqueleto) quedó resuelto: se construye todo.
 
+## Diferencias al implementar
+
+Lo que cambió respecto a este documento al escribir las migraciones 0001 a 0006. La base real es la referencia.
+
+| Tabla | Diferencia | Motivo |
+|-------|------------|--------|
+| `sis_usuario` | Se crea en la migración 0001 (Fase 3), no en la Fase 5 | Los campos `creado_por` y `actualizado_por` de toda tabla apuntan a ella, y el usuario de sistema debe existir desde la primera tabla |
+| `aud_bitacora` | `id_registro` es `varchar(36)` y no `uuid` | Los catálogos de `cat` tienen llave `smallint` y también se registran |
+| `aud_bitacora` | `id_dispositivo_fk` no tiene restricción de llave foránea | La bitácora debe sobrevivir a cualquier registro al que apunte |
+| `sis_dispositivo` | `serie` es única por negocio | Con ella se arman los folios de venta, únicos por negocio |
+| `cat_moneda`, `cat_zona_horaria` | La clave de la moneda va en minúsculas (`mxn`); la de la zona horaria conserva su forma IANA (`America/Mexico_City`) | La zona se usa tal cual en las bibliotecas de fechas |
+| `cat_tema`, `cat_tipo_archivo`, `sis_archivo` | Tablas nuevas (migración 0006) | Tema de la app por persona y registro de las imágenes que sube cada negocio. El contenido vive en disco; ver [ADR 0003](adr/0003-sesion-por-cookie-e-imagenes.md) |
+| `sis_usuario` | Se agregan `url_foto`, `url_portada`, `icono_perfil` e `id_tema_fk` (oscuro por omisión) | Perfil que cada persona personaliza |
+| `sis_negocio` | Se agregan `url_logotipo`, `telefono` y `direccion` | Datos del negocio que salen en la app y en el ticket |
+| `ope_categoria` | Unicidad de `nombre` dentro del mismo padre, también en la raíz (`NULLS NOT DISTINCT`) | Evitar categorías repetidas |
+| `ope_impuesto` | `tasa` es `numeric(7,4)` en porcentaje, entre 0 y 100 | |
+| `ope_variante` | `precio` es `numeric(14,2)` y `costo` `numeric(14,4)` | El costo promedio necesita más decimales que el precio |
+| `cat_tipo_metodo_pago` | Se siembra sin `crédito`: efectivo, tarjeta, transferencia y otro | La venta a crédito llega con las cuentas por cobrar de la Fase 15; hasta entonces no hay cómo saldarla |
+| `ope_cliente` | Lleva `id_llave_cifrado_fk` | Toda tabla con columnas cifradas guarda con qué llave rotativa se cifró, para que la rotación pueda reanudarse |
+| `ope_venta` | Lleva `consecutivo`, único por dispositivo | El folio es la serie del dispositivo más ese consecutivo; guardarlo evita interpretar el texto del folio |
+| `ope_venta` | Lleva `cancelada_en` y `motivo_cancelacion` | La cancelación no borra ni edita partidas: deja constancia de cuándo y por qué |
+| `ope_venta_partida` | `cantidad` es `numeric(14,3)` | Productos a granel vendidos por peso |
+
 ## Esquema `cat`
 
 Llave primaria `smallint` con valores fijos. Cada tabla tiene `clave` (texto corto, único) y `nombre`. Solo el supervisor los modifica, por migración.

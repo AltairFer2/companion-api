@@ -1,0 +1,5370 @@
+openapi: 3.0.3
+info:
+  title: COMPANION Mitsu API
+  version: 0.1.0
+  description: Inventarios y punto de venta multi-tenant que opera sin internet.
+paths:
+  /api/v1/audit-log/:
+    get:
+      operationId: audit_log_list
+      description: 'Bitácora de cambios del negocio. Solo se consulta: nadie la modifica.'
+      parameters:
+      - in: query
+        name: operation_type_id
+        schema:
+          type: integer
+          minimum: 1
+      - in: query
+        name: page
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 25
+      - in: query
+        name: record_id
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 36
+      - in: query
+        name: since
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: table
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 63
+          pattern: ^[a-z_]+$
+      - in: query
+        name: until
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: user_id
+        schema:
+          type: string
+          format: uuid
+      tags:
+      - audit-log
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/LogPage'
+          description: ''
+  /api/v1/auth/device/:
+    post:
+      operationId: auth_device_create
+      description: Liga la sesión a un dispositivo enrolado.
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceAttachRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionGrant'
+          description: ''
+  /api/v1/auth/exchange/:
+    post:
+      operationId: auth_exchange_create
+      description: Cambia el ID token de Firebase por una sesión de Mitsu.
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExchangeRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionGrant'
+          description: ''
+  /api/v1/auth/logout/:
+    post:
+      operationId: auth_logout_create
+      description: Cierra la sesión del token de acceso o, en el navegador, la de
+        la cookie.
+      tags:
+      - auth
+      security:
+      - tokenMitsu: []
+      - {}
+      responses:
+        '204':
+          description: No response body
+  /api/v1/auth/me/:
+    get:
+      operationId: auth_me_retrieve
+      description: Resumen vigente de la sesión, con sus permisos. Con PATCH cambia
+        el perfil.
+      tags:
+      - auth
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionSummary'
+          description: ''
+    patch:
+      operationId: auth_me_partial_update
+      description: Resumen vigente de la sesión, con sus permisos. Con PATCH cambia
+        el perfil.
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedProfileRequest'
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionSummary'
+          description: ''
+  /api/v1/auth/pin/:
+    post:
+      operationId: auth_pin_create
+      description: Entrada de un cajero con su PIN, en un dispositivo ya enrolado.
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PinLoginRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionGrant'
+          description: ''
+  /api/v1/auth/refresh/:
+    post:
+      operationId: auth_refresh_create
+      description: Renueva la sesión con el token de renovación, del cuerpo o de la
+        cookie.
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      security:
+      - tokenMitsu: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionGrant'
+          description: ''
+  /api/v1/branches/:
+    get:
+      operationId: branches_list
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: Un término de búsqueda.
+        schema:
+          type: string
+      tags:
+      - branches
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedBranchList'
+          description: ''
+    post:
+      operationId: branches_create
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      tags:
+      - branches
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BranchRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Branch'
+          description: ''
+  /api/v1/branches/{id}/:
+    get:
+      operationId: branches_retrieve
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este branch.
+        required: true
+      tags:
+      - branches
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Branch'
+          description: ''
+    put:
+      operationId: branches_update
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este branch.
+        required: true
+      tags:
+      - branches
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BranchRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Branch'
+          description: ''
+    patch:
+      operationId: branches_partial_update
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este branch.
+        required: true
+      tags:
+      - branches
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedBranchRequest'
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Branch'
+          description: ''
+    delete:
+      operationId: branches_destroy
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este branch.
+        required: true
+      tags:
+      - branches
+      security:
+      - tokenMitsu: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/branches/{id}/reactivate/:
+    post:
+      operationId: branches_reactivate_create
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este branch.
+        required: true
+      tags:
+      - branches
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BranchRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Branch'
+          description: ''
+  /api/v1/businesses/:
+    get:
+      operationId: businesses_list
+      description: El negocio de la sesión. Se da de alta al registrarse, no aquí.
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: Un término de búsqueda.
+        schema:
+          type: string
+      tags:
+      - businesses
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedBusinessList'
+          description: ''
+  /api/v1/businesses/{id}/:
+    get:
+      operationId: businesses_retrieve
+      description: El negocio de la sesión. Se da de alta al registrarse, no aquí.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este business.
+        required: true
+      tags:
+      - businesses
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Business'
+          description: ''
+    put:
+      operationId: businesses_update
+      description: El negocio de la sesión. Se da de alta al registrarse, no aquí.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este business.
+        required: true
+      tags:
+      - businesses
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BusinessRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Business'
+          description: ''
+    patch:
+      operationId: businesses_partial_update
+      description: El negocio de la sesión. Se da de alta al registrarse, no aquí.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este business.
+        required: true
+      tags:
+      - businesses
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedBusinessRequest'
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Business'
+          description: ''
+    delete:
+      operationId: businesses_destroy
+      description: El negocio de la sesión. Se da de alta al registrarse, no aquí.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este business.
+        required: true
+      tags:
+      - businesses
+      security:
+      - tokenMitsu: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/catalogs/:
+    get:
+      operationId: catalogs_retrieve
+      description: |-
+        Catálogos globales para llenar las listas de la app: tipos de negocio,
+        unidades de medida, tipos de producto... Son públicos: no llevan datos de nadie.
+      tags:
+      - catalogs
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/categories/:
+    get:
+      operationId: categories_list
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      - in: query
+        name: parent
+        schema:
+          type: string
+          format: uuid
+      - name: search
+        required: false
+        in: query
+        description: Un término de búsqueda.
+        schema:
+          type: string
+      tags:
+      - categories
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCategoryList'
+          description: ''
+    post:
+      operationId: categories_create
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      tags:
+      - categories
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+          description: ''
+  /api/v1/categories/{id}/:
+    get:
+      operationId: categories_retrieve
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este category.
+        required: true
+      tags:
+      - categories
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+          description: ''
+    put:
+      operationId: categories_update
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este category.
+        required: true
+      tags:
+      - categories
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+          description: ''
+    patch:
+      operationId: categories_partial_update
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este category.
+        required: true
+      tags:
+      - categories
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedCategoryRequest'
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+          description: ''
+    delete:
+      operationId: categories_destroy
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este category.
+        required: true
+      tags:
+      - categories
+      security:
+      - tokenMitsu: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/categories/{id}/reactivate/:
+    post:
+      operationId: categories_reactivate_create
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este category.
+        required: true
+      tags:
+      - categories
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+          description: ''
+  /api/v1/customers/:
+    get:
+      operationId: customers_list
+      description: Clientes. Se buscan por nombre (`search`) o por teléfono exacto
+        (`phone`).
+      parameters:
+      - in: query
+        name: accepts_whatsapp
+        schema:
+          type: boolean
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: Un término de búsqueda.
+        schema:
+          type: string
+      tags:
+      - customers
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCustomerList'
+          description: ''
+    post:
+      operationId: customers_create
+      description: Clientes. Se buscan por nombre (`search`) o por teléfono exacto
+        (`phone`).
+      tags:
+      - customers
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Customer'
+          description: ''
+  /api/v1/customers/{id}/:
+    get:
+      operationId: customers_retrieve
+      description: Clientes. Se buscan por nombre (`search`) o por teléfono exacto
+        (`phone`).
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este customer.
+        required: true
+      tags:
+      - customers
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Customer'
+          description: ''
+    put:
+      operationId: customers_update
+      description: Clientes. Se buscan por nombre (`search`) o por teléfono exacto
+        (`phone`).
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este customer.
+        required: true
+      tags:
+      - customers
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Customer'
+          description: ''
+    patch:
+      operationId: customers_partial_update
+      description: Clientes. Se buscan por nombre (`search`) o por teléfono exacto
+        (`phone`).
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este customer.
+        required: true
+      tags:
+      - customers
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedCustomerRequest'
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Customer'
+          description: ''
+    delete:
+      operationId: customers_destroy
+      description: Clientes. Se buscan por nombre (`search`) o por teléfono exacto
+        (`phone`).
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este customer.
+        required: true
+      tags:
+      - customers
+      security:
+      - tokenMitsu: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/customers/{id}/reactivate/:
+    post:
+      operationId: customers_reactivate_create
+      description: Clientes. Se buscan por nombre (`search`) o por teléfono exacto
+        (`phone`).
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este customer.
+        required: true
+      tags:
+      - customers
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Customer'
+          description: ''
+  /api/v1/devices/:
+    get:
+      operationId: devices_list
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: query
+        name: branch_id
+        schema:
+          type: string
+          format: uuid
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: Un término de búsqueda.
+        schema:
+          type: string
+      tags:
+      - devices
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedDeviceList'
+          description: ''
+    post:
+      operationId: devices_create
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      tags:
+      - devices
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Device'
+          description: ''
+  /api/v1/devices/{id}/:
+    get:
+      operationId: devices_retrieve
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este device.
+        required: true
+      tags:
+      - devices
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Device'
+          description: ''
+    put:
+      operationId: devices_update
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este device.
+        required: true
+      tags:
+      - devices
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Device'
+          description: ''
+    patch:
+      operationId: devices_partial_update
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este device.
+        required: true
+      tags:
+      - devices
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedDeviceRequest'
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Device'
+          description: ''
+    delete:
+      operationId: devices_destroy
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este device.
+        required: true
+      tags:
+      - devices
+      security:
+      - tokenMitsu: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/devices/{id}/reactivate/:
+    post:
+      operationId: devices_reactivate_create
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este device.
+        required: true
+      tags:
+      - devices
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Device'
+          description: ''
+  /api/v1/files/:
+    post:
+      operationId: files_create
+      description: |-
+        Imágenes del negocio: de un producto, el logotipo, una foto o una portada.
+
+        Cualquier persona del negocio puede subir una. Lo que se recibe es la ruta
+        que después se asigna al producto, al perfil o al negocio.
+      tags:
+      - files
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/FileUploadRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoredFile'
+          description: ''
+  /api/v1/invitations/:
+    get:
+      operationId: invitations_list
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: Un término de búsqueda.
+        schema:
+          type: string
+      tags:
+      - invitations
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedInvitationList'
+          description: ''
+    post:
+      operationId: invitations_create
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      tags:
+      - invitations
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+          description: ''
+  /api/v1/invitations/{id}/:
+    get:
+      operationId: invitations_retrieve
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este invitation.
+        required: true
+      tags:
+      - invitations
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+          description: ''
+    delete:
+      operationId: invitations_destroy
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este invitation.
+        required: true
+      tags:
+      - invitations
+      security:
+      - tokenMitsu: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/invitations/{id}/reactivate/:
+    post:
+      operationId: invitations_reactivate_create
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este invitation.
+        required: true
+      tags:
+      - invitations
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+          description: ''
+  /api/v1/members/:
+    get:
+      operationId: members_list
+      description: Personas del negocio. Se dan de alta por invitación; inactivar
+        es revocar.
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      - in: query
+        name: role
+        schema:
+          type: string
+          format: uuid
+      - name: search
+        required: false
+        in: query
+        description: Un término de búsqueda.
+        schema:
+          type: string
+      tags:
+      - members
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMemberList'
+          description: ''
+    post:
+      operationId: members_create
+      description: Personas del negocio. Se dan de alta por invitación; inactivar
+        es revocar.
+      tags:
+      - members
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+          description: ''
+  /api/v1/members/{id}/:
+    get:
+      operationId: members_retrieve
+      description: Personas del negocio. Se dan de alta por invitación; inactivar
+        es revocar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este membership.
+        required: true
+      tags:
+      - members
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+          description: ''
+    put:
+      operationId: members_update
+      description: Personas del negocio. Se dan de alta por invitación; inactivar
+        es revocar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este membership.
+        required: true
+      tags:
+      - members
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+          description: ''
+    patch:
+      operationId: members_partial_update
+      description: Personas del negocio. Se dan de alta por invitación; inactivar
+        es revocar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este membership.
+        required: true
+      tags:
+      - members
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedMemberRequest'
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+          description: ''
+    delete:
+      operationId: members_destroy
+      description: Personas del negocio. Se dan de alta por invitación; inactivar
+        es revocar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este membership.
+        required: true
+      tags:
+      - members
+      security:
+      - tokenMitsu: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/members/{id}/reactivate/:
+    post:
+      operationId: members_reactivate_create
+      description: Personas del negocio. Se dan de alta por invitación; inactivar
+        es revocar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este membership.
+        required: true
+      tags:
+      - members
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+          description: ''
+  /api/v1/payment-methods/:
+    get:
+      operationId: payment_methods_list
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      - in: query
+        name: payment_type_id
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: Un término de búsqueda.
+        schema:
+          type: string
+      tags:
+      - payment-methods
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPaymentMethodList'
+          description: ''
+    post:
+      operationId: payment_methods_create
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      tags:
+      - payment-methods
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentMethodRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentMethod'
+          description: ''
+  /api/v1/payment-methods/{id}/:
+    get:
+      operationId: payment_methods_retrieve
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este payment method.
+        required: true
+      tags:
+      - payment-methods
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentMethod'
+          description: ''
+    put:
+      operationId: payment_methods_update
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este payment method.
+        required: true
+      tags:
+      - payment-methods
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentMethodRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentMethod'
+          description: ''
+    patch:
+      operationId: payment_methods_partial_update
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este payment method.
+        required: true
+      tags:
+      - payment-methods
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedPaymentMethodRequest'
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentMethod'
+          description: ''
+    delete:
+      operationId: payment_methods_destroy
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este payment method.
+        required: true
+      tags:
+      - payment-methods
+      security:
+      - tokenMitsu: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/payment-methods/{id}/reactivate/:
+    post:
+      operationId: payment_methods_reactivate_create
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este payment method.
+        required: true
+      tags:
+      - payment-methods
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentMethodRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentMethod'
+          description: ''
+  /api/v1/permissions/:
+    get:
+      operationId: permissions_list
+      description: Todos los permisos que existen, para armar un rol.
+      tags:
+      - permissions
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Permission'
+          description: ''
+  /api/v1/pins/:
+    post:
+      operationId: pins_create
+      description: Alta o cambio del PIN de un cajero en un dispositivo.
+      tags:
+      - pins
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PinSetRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/products/:
+    get:
+      operationId: products_list
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: query
+        name: category
+        schema:
+          type: string
+          format: uuid
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      - in: query
+        name: product_type_id
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: Un término de búsqueda.
+        schema:
+          type: string
+      - in: query
+        name: tracks_inventory
+        schema:
+          type: boolean
+      tags:
+      - products
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedProductList'
+          description: ''
+    post:
+      operationId: products_create
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      tags:
+      - products
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+          description: ''
+  /api/v1/products/{id}/:
+    get:
+      operationId: products_retrieve
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este product.
+        required: true
+      tags:
+      - products
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+          description: ''
+    put:
+      operationId: products_update
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este product.
+        required: true
+      tags:
+      - products
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+          description: ''
+    patch:
+      operationId: products_partial_update
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este product.
+        required: true
+      tags:
+      - products
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedProductRequest'
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+          description: ''
+    delete:
+      operationId: products_destroy
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este product.
+        required: true
+      tags:
+      - products
+      security:
+      - tokenMitsu: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/products/{id}/reactivate/:
+    post:
+      operationId: products_reactivate_create
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este product.
+        required: true
+      tags:
+      - products
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+          description: ''
+  /api/v1/properties/:
+    get:
+      operationId: properties_list
+      description: Propiedades configurables del negocio, con su valor vigente.
+      tags:
+      - properties
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Property'
+          description: ''
+  /api/v1/properties/{key}/:
+    put:
+      operationId: properties_update
+      description: Propiedades configurables del negocio, con su valor vigente.
+      parameters:
+      - in: path
+        name: key
+        schema:
+          type: string
+          pattern: ^[a-z_]+$
+        required: true
+      tags:
+      - properties
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PropertyRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Property'
+          description: ''
+  /api/v1/roles/:
+    get:
+      operationId: roles_list
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: Un término de búsqueda.
+        schema:
+          type: string
+      tags:
+      - roles
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedRoleList'
+          description: ''
+    post:
+      operationId: roles_create
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      tags:
+      - roles
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Role'
+          description: ''
+  /api/v1/roles/{id}/:
+    get:
+      operationId: roles_retrieve
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este role.
+        required: true
+      tags:
+      - roles
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Role'
+          description: ''
+    put:
+      operationId: roles_update
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este role.
+        required: true
+      tags:
+      - roles
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Role'
+          description: ''
+    patch:
+      operationId: roles_partial_update
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este role.
+        required: true
+      tags:
+      - roles
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedRoleRequest'
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Role'
+          description: ''
+    delete:
+      operationId: roles_destroy
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este role.
+        required: true
+      tags:
+      - roles
+      security:
+      - tokenMitsu: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/roles/{id}/reactivate/:
+    post:
+      operationId: roles_reactivate_create
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este role.
+        required: true
+      tags:
+      - roles
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Role'
+          description: ''
+  /api/v1/sales/:
+    get:
+      operationId: sales_list
+      description: 'Ventas. Se registran y se cancelan: no se editan ni se inactivan.'
+      parameters:
+      - in: query
+        name: branch_id
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: customer_id
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: device_id
+        schema:
+          type: string
+          format: uuid
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: Un término de búsqueda.
+        schema:
+          type: string
+      - in: query
+        name: seller_id
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: state_id
+        schema:
+          type: integer
+      tags:
+      - sales
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedSaleList'
+          description: ''
+    post:
+      operationId: sales_create
+      description: 'Ventas. Se registran y se cancelan: no se editan ni se inactivan.'
+      tags:
+      - sales
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaleRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sale'
+          description: ''
+  /api/v1/sales/{id}/:
+    get:
+      operationId: sales_retrieve
+      description: 'Ventas. Se registran y se cancelan: no se editan ni se inactivan.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este sale.
+        required: true
+      tags:
+      - sales
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sale'
+          description: ''
+  /api/v1/sales/{id}/cancel/:
+    post:
+      operationId: sales_cancel_create
+      description: 'Ventas. Se registran y se cancelan: no se editan ni se inactivan.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este sale.
+        required: true
+      tags:
+      - sales
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaleCancelRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sale'
+          description: ''
+  /api/v1/taxes/:
+    get:
+      operationId: taxes_list
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: query
+        name: is_default
+        schema:
+          type: boolean
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: Un término de búsqueda.
+        schema:
+          type: string
+      - in: query
+        name: tax_type_id
+        schema:
+          type: integer
+      tags:
+      - taxes
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedTaxList'
+          description: ''
+    post:
+      operationId: taxes_create
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      tags:
+      - taxes
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaxRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tax'
+          description: ''
+  /api/v1/taxes/{id}/:
+    get:
+      operationId: taxes_retrieve
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este tax.
+        required: true
+      tags:
+      - taxes
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tax'
+          description: ''
+    put:
+      operationId: taxes_update
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este tax.
+        required: true
+      tags:
+      - taxes
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaxRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tax'
+          description: ''
+    patch:
+      operationId: taxes_partial_update
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este tax.
+        required: true
+      tags:
+      - taxes
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedTaxRequest'
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tax'
+          description: ''
+    delete:
+      operationId: taxes_destroy
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este tax.
+        required: true
+      tags:
+      - taxes
+      security:
+      - tokenMitsu: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/taxes/{id}/reactivate/:
+    post:
+      operationId: taxes_reactivate_create
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este tax.
+        required: true
+      tags:
+      - taxes
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaxRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tax'
+          description: ''
+  /api/v1/variants/:
+    get:
+      operationId: variants_list
+      description: Lo que se puede vender. Las variantes se crean y se quitan desde
+        su producto.
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      - in: query
+        name: product
+        schema:
+          type: string
+          format: uuid
+      - name: search
+        required: false
+        in: query
+        description: Un término de búsqueda.
+        schema:
+          type: string
+      - in: query
+        name: sku
+        schema:
+          type: string
+      tags:
+      - variants
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedVariantList'
+          description: ''
+  /api/v1/variants/{id}/:
+    get:
+      operationId: variants_retrieve
+      description: Lo que se puede vender. Las variantes se crean y se quitan desde
+        su producto.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este variant.
+        required: true
+      tags:
+      - variants
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Variant'
+          description: ''
+    put:
+      operationId: variants_update
+      description: Lo que se puede vender. Las variantes se crean y se quitan desde
+        su producto.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este variant.
+        required: true
+      tags:
+      - variants
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VariantRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Variant'
+          description: ''
+    patch:
+      operationId: variants_partial_update
+      description: Lo que se puede vender. Las variantes se crean y se quitan desde
+        su producto.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este variant.
+        required: true
+      tags:
+      - variants
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedVariantRequest'
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Variant'
+          description: ''
+components:
+  schemas:
+    Branch:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        is_active:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        name:
+          type: string
+          maxLength: 150
+        code:
+          type: string
+          maxLength: 20
+        address:
+          type: string
+          nullable: true
+        phone:
+          type: string
+          nullable: true
+          maxLength: 16
+        time_zone_id:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+      required:
+      - code
+      - created_at
+      - is_active
+      - name
+      - time_zone_id
+      - updated_at
+    BranchRequest:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        code:
+          type: string
+          minLength: 1
+          maxLength: 20
+        address:
+          type: string
+          nullable: true
+        phone:
+          type: string
+          nullable: true
+          maxLength: 16
+        time_zone_id:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+      required:
+      - code
+      - name
+      - time_zone_id
+    Business:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        is_active:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        name:
+          type: string
+          maxLength: 150
+        business_type_id:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+        currency_id:
+          type: integer
+          readOnly: true
+        time_zone_id:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+        logo_url:
+          type: string
+          nullable: true
+          maxLength: 500
+        phone:
+          type: string
+          nullable: true
+          maxLength: 16
+        address:
+          type: string
+          nullable: true
+      required:
+      - business_type_id
+      - created_at
+      - currency_id
+      - is_active
+      - name
+      - time_zone_id
+      - updated_at
+    BusinessRegistrationRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        business_type_id:
+          type: integer
+          minimum: 1
+        time_zone_id:
+          type: integer
+          minimum: 1
+          default: 1
+      required:
+      - business_type_id
+      - name
+    BusinessRequest:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        business_type_id:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+        time_zone_id:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+        logo_url:
+          type: string
+          nullable: true
+          maxLength: 500
+        phone:
+          type: string
+          nullable: true
+          maxLength: 16
+        address:
+          type: string
+          nullable: true
+      required:
+      - business_type_id
+      - name
+      - time_zone_id
+    Category:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        is_active:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        name:
+          type: string
+          maxLength: 100
+        parent:
+          type: string
+          format: uuid
+          nullable: true
+        sort_order:
+          type: integer
+          maximum: 2147483647
+          minimum: -2147483648
+      required:
+      - created_at
+      - is_active
+      - name
+      - updated_at
+    CategoryRequest:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        parent:
+          type: string
+          format: uuid
+          nullable: true
+        sort_order:
+          type: integer
+          maximum: 2147483647
+          minimum: -2147483648
+      required:
+      - name
+    Customer:
+      type: object
+      description: Cliente. Su teléfono y su correo solo se ven aquí, con permiso
+        y conexión.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        is_active:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        name:
+          type: string
+          maxLength: 150
+        phone:
+          type: string
+          nullable: true
+          maxLength: 20
+        email:
+          nullable: true
+          oneOf:
+          - type: string
+            format: email
+          - type: string
+            maxLength: 0
+        accepts_whatsapp:
+          type: boolean
+        accepted_whatsapp_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        credit_limit:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+        notes:
+          type: string
+          nullable: true
+      required:
+      - accepted_whatsapp_at
+      - created_at
+      - is_active
+      - name
+      - updated_at
+    CustomerRequest:
+      type: object
+      description: Cliente. Su teléfono y su correo solo se ven aquí, con permiso
+        y conexión.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        phone:
+          type: string
+          nullable: true
+          maxLength: 20
+        email:
+          nullable: true
+          oneOf:
+          - type: string
+            format: email
+          - type: string
+            maxLength: 0
+        accepts_whatsapp:
+          type: boolean
+        credit_limit:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+        notes:
+          type: string
+          nullable: true
+      required:
+      - name
+    Device:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        is_active:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        name:
+          type: string
+          maxLength: 100
+        branch_id:
+          type: string
+          format: uuid
+        platform_id:
+          type: integer
+          readOnly: true
+        series:
+          type: string
+          maxLength: 10
+        credential:
+          type: string
+          nullable: true
+          readOnly: true
+        enrolled_at:
+          type: string
+          format: date-time
+          readOnly: true
+        last_seen_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+      required:
+      - branch_id
+      - created_at
+      - credential
+      - enrolled_at
+      - is_active
+      - last_seen_at
+      - name
+      - platform_id
+      - series
+      - updated_at
+    DeviceAttachRequest:
+      type: object
+      properties:
+        device_id:
+          type: string
+          format: uuid
+        device_credential:
+          type: string
+          minLength: 1
+      required:
+      - device_credential
+      - device_id
+    DeviceRequest:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        branch_id:
+          type: string
+          format: uuid
+        platform:
+          allOf:
+          - $ref: '#/components/schemas/PlatformEnum'
+          writeOnly: true
+        series:
+          type: string
+          minLength: 1
+          maxLength: 10
+      required:
+      - branch_id
+      - name
+      - series
+    ExchangeRequest:
+      type: object
+      properties:
+        id_token:
+          type: string
+          minLength: 1
+        tenant_id:
+          type: string
+          format: uuid
+        business:
+          $ref: '#/components/schemas/BusinessRegistrationRequest'
+        device_id:
+          type: string
+          format: uuid
+        device_credential:
+          type: string
+          default: ''
+      required:
+      - id_token
+    FileUploadRequest:
+      type: object
+      properties:
+        file:
+          type: string
+          format: binary
+      required:
+      - file
+    Invitation:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        is_active:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          format: uuid
+        role_name:
+          type: string
+          readOnly: true
+        branch_id:
+          type: string
+          format: uuid
+          nullable: true
+        expires_at:
+          type: string
+          format: date-time
+          readOnly: true
+        accepted_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+      required:
+      - accepted_at
+      - created_at
+      - email
+      - expires_at
+      - is_active
+      - role
+      - role_name
+      - updated_at
+    InvitationRequest:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        email:
+          type: string
+          format: email
+          minLength: 1
+        role:
+          type: string
+          format: uuid
+        branch_id:
+          type: string
+          format: uuid
+          nullable: true
+      required:
+      - email
+      - role
+    LogEntry:
+      type: object
+      description: |-
+        Un cambio, con el registro como estaba antes y como quedó después.
+
+        `before` y `after` llevan las columnas con el nombre que tienen en la base.
+      properties:
+        operation_id:
+          type: string
+          format: uuid
+        table:
+          type: string
+        record_id:
+          type: string
+          nullable: true
+        operation_type_id:
+          type: integer
+        origin_id:
+          type: integer
+        user_id:
+          type: string
+          format: uuid
+        user_name:
+          type: string
+        device_id:
+          type: string
+          format: uuid
+          nullable: true
+        ip_address:
+          type: string
+          nullable: true
+        occurred_at:
+          type: string
+          format: date-time
+        before:
+          type: object
+          additionalProperties: {}
+          nullable: true
+        after:
+          type: object
+          additionalProperties: {}
+          nullable: true
+      required:
+      - after
+      - before
+      - device_id
+      - ip_address
+      - occurred_at
+      - operation_id
+      - operation_type_id
+      - origin_id
+      - record_id
+      - table
+      - user_id
+      - user_name
+    LogPage:
+      type: object
+      properties:
+        count:
+          type: integer
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/LogEntry'
+      required:
+      - count
+      - results
+    Member:
+      type: object
+      description: Una persona del negocio. Su correo solo se ve aquí, con permiso
+        y conexión.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        is_active:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        user_id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        email:
+          type: string
+          readOnly: true
+          nullable: true
+        role:
+          type: string
+          format: uuid
+        role_name:
+          type: string
+          readOnly: true
+        is_owner:
+          type: boolean
+          readOnly: true
+        all_branches:
+          type: boolean
+        branches:
+          type: array
+          items:
+            type: string
+          readOnly: true
+        joined_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - branches
+      - created_at
+      - email
+      - is_active
+      - is_owner
+      - joined_at
+      - name
+      - role
+      - role_name
+      - updated_at
+      - user_id
+    MemberRequest:
+      type: object
+      description: Una persona del negocio. Su correo solo se ve aquí, con permiso
+        y conexión.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        role:
+          type: string
+          format: uuid
+        all_branches:
+          type: boolean
+        branch_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          writeOnly: true
+      required:
+      - role
+    NamedReference:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+      required:
+      - id
+      - name
+    PaginatedBranchList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Branch'
+    PaginatedBusinessList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Business'
+    PaginatedCategoryList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Category'
+    PaginatedCustomerList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Customer'
+    PaginatedDeviceList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Device'
+    PaginatedInvitationList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Invitation'
+    PaginatedMemberList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Member'
+    PaginatedPaymentMethodList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentMethod'
+    PaginatedProductList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Product'
+    PaginatedRoleList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Role'
+    PaginatedSaleList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Sale'
+    PaginatedTaxList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Tax'
+    PaginatedVariantList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Variant'
+    PatchedBranchRequest:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        code:
+          type: string
+          minLength: 1
+          maxLength: 20
+        address:
+          type: string
+          nullable: true
+        phone:
+          type: string
+          nullable: true
+          maxLength: 16
+        time_zone_id:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+    PatchedBusinessRequest:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        business_type_id:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+        time_zone_id:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+        logo_url:
+          type: string
+          nullable: true
+          maxLength: 500
+        phone:
+          type: string
+          nullable: true
+          maxLength: 16
+        address:
+          type: string
+          nullable: true
+    PatchedCategoryRequest:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        parent:
+          type: string
+          format: uuid
+          nullable: true
+        sort_order:
+          type: integer
+          maximum: 2147483647
+          minimum: -2147483648
+    PatchedCustomerRequest:
+      type: object
+      description: Cliente. Su teléfono y su correo solo se ven aquí, con permiso
+        y conexión.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        phone:
+          type: string
+          nullable: true
+          maxLength: 20
+        email:
+          nullable: true
+          oneOf:
+          - type: string
+            format: email
+          - type: string
+            maxLength: 0
+        accepts_whatsapp:
+          type: boolean
+        credit_limit:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+        notes:
+          type: string
+          nullable: true
+    PatchedDeviceRequest:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        branch_id:
+          type: string
+          format: uuid
+        platform:
+          allOf:
+          - $ref: '#/components/schemas/PlatformEnum'
+          writeOnly: true
+        series:
+          type: string
+          minLength: 1
+          maxLength: 10
+    PatchedMemberRequest:
+      type: object
+      description: Una persona del negocio. Su correo solo se ve aquí, con permiso
+        y conexión.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        role:
+          type: string
+          format: uuid
+        all_branches:
+          type: boolean
+        branch_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          writeOnly: true
+    PatchedPaymentMethodRequest:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        payment_type_id:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+    PatchedProductRequest:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        description:
+          type: string
+          nullable: true
+        category:
+          type: string
+          format: uuid
+          nullable: true
+        product_type_id:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+        unit_id:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+        tracks_inventory:
+          type: boolean
+        image_url:
+          type: string
+          nullable: true
+          maxLength: 500
+        tax_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        variants:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProductVariantRequest'
+    PatchedProfileRequest:
+      type: object
+      description: Lo que una persona puede cambiar de su propio perfil.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        photo_url:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 500
+        cover_url:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 500
+        icon:
+          type: string
+          nullable: true
+          minLength: 1
+          pattern: ^[a-z0-9-]+$
+          maxLength: 40
+        theme_id:
+          type: integer
+          minimum: 1
+    PatchedRoleRequest:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        description:
+          type: string
+          nullable: true
+          maxLength: 200
+        permission_keys:
+          type: array
+          items:
+            type: string
+            minLength: 1
+          writeOnly: true
+    PatchedTaxRequest:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        tax_type_id:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+        rate:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,4})?$
+        is_default:
+          type: boolean
+    PatchedVariantRequest:
+      type: object
+      description: Variante con los datos de su producto, para buscar qué vender.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          nullable: true
+          maxLength: 100
+        sku:
+          type: string
+          minLength: 1
+          maxLength: 40
+        price:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+        cost:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,10}(?:\.\d{0,4})?$
+    PaymentMethod:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        is_active:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        name:
+          type: string
+          maxLength: 60
+        payment_type_id:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+      required:
+      - created_at
+      - is_active
+      - name
+      - payment_type_id
+      - updated_at
+    PaymentMethodRequest:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        payment_type_id:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+      required:
+      - name
+      - payment_type_id
+    Permission:
+      type: object
+      properties:
+        key:
+          type: string
+        module:
+          type: string
+        resource:
+          type: string
+        action:
+          type: string
+        description:
+          type: string
+      required:
+      - action
+      - description
+      - key
+      - module
+      - resource
+    PinLoginRequest:
+      type: object
+      properties:
+        device_id:
+          type: string
+          format: uuid
+        device_credential:
+          type: string
+          minLength: 1
+        user_id:
+          type: string
+          format: uuid
+        pin:
+          type: string
+          minLength: 1
+          maxLength: 8
+      required:
+      - device_credential
+      - device_id
+      - pin
+      - user_id
+    PinSetRequest:
+      type: object
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        device_id:
+          type: string
+          format: uuid
+        pin:
+          type: string
+          minLength: 1
+          maxLength: 8
+      required:
+      - device_id
+      - pin
+      - user_id
+    PlatformEnum:
+      enum:
+      - android
+      - web
+      - windows
+      type: string
+      description: |-
+        * `android` - android
+        * `web` - web
+        * `windows` - windows
+    Product:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        is_active:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        name:
+          type: string
+          maxLength: 150
+        description:
+          type: string
+          nullable: true
+        category:
+          type: string
+          format: uuid
+          nullable: true
+        category_name:
+          type: string
+          readOnly: true
+          nullable: true
+        product_type_id:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+        unit_id:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+        tracks_inventory:
+          type: boolean
+        image_url:
+          type: string
+          nullable: true
+          maxLength: 500
+        tax_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        variants:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProductVariant'
+      required:
+      - category_name
+      - created_at
+      - is_active
+      - name
+      - unit_id
+      - updated_at
+    ProductRequest:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        description:
+          type: string
+          nullable: true
+        category:
+          type: string
+          format: uuid
+          nullable: true
+        product_type_id:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+        unit_id:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+        tracks_inventory:
+          type: boolean
+        image_url:
+          type: string
+          nullable: true
+          maxLength: 500
+        tax_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        variants:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProductVariantRequest'
+      required:
+      - name
+      - unit_id
+    ProductVariant:
+      type: object
+      description: Variante dentro de su producto. Con `id` se cambia; sin él, se
+        crea.
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          nullable: true
+          maxLength: 100
+        sku:
+          type: string
+          maxLength: 40
+        price:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+        cost:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,10}(?:\.\d{0,4})?$
+      required:
+      - price
+      - sku
+    ProductVariantRequest:
+      type: object
+      description: Variante dentro de su producto. Con `id` se cambia; sin él, se
+        crea.
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          nullable: true
+          maxLength: 100
+        sku:
+          type: string
+          minLength: 1
+          maxLength: 40
+        price:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+        cost:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,10}(?:\.\d{0,4})?$
+      required:
+      - price
+      - sku
+    Property:
+      type: object
+      properties:
+        key:
+          type: string
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        description:
+          type: string
+          readOnly: true
+          nullable: true
+        data_type_id:
+          type: integer
+          readOnly: true
+        value:
+          type: string
+          maxLength: 200
+        is_default:
+          type: boolean
+          readOnly: true
+      required:
+      - data_type_id
+      - description
+      - is_default
+      - key
+      - name
+      - value
+    PropertyRequest:
+      type: object
+      properties:
+        value:
+          type: string
+          minLength: 1
+          maxLength: 200
+      required:
+      - value
+    RefreshRequest:
+      type: object
+      properties:
+        refresh_token:
+          type: string
+          default: ''
+          description: No se envía cuando la sesión viaja por cookie.
+    Role:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        is_active:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        name:
+          type: string
+          maxLength: 80
+        description:
+          type: string
+          nullable: true
+          maxLength: 200
+        is_system:
+          type: boolean
+          readOnly: true
+        permissions:
+          type: array
+          items:
+            type: string
+          readOnly: true
+      required:
+      - created_at
+      - is_active
+      - is_system
+      - name
+      - permissions
+      - updated_at
+    RoleRequest:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        description:
+          type: string
+          nullable: true
+          maxLength: 200
+        permission_keys:
+          type: array
+          items:
+            type: string
+            minLength: 1
+          writeOnly: true
+      required:
+      - name
+    Sale:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        is_active:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        folio:
+          type: string
+          readOnly: true
+        state_id:
+          type: integer
+          readOnly: true
+        branch_id:
+          type: string
+          format: uuid
+          readOnly: true
+        device_id:
+          type: string
+          format: uuid
+          readOnly: true
+        seller_id:
+          type: string
+          format: uuid
+          readOnly: true
+        customer_id:
+          type: string
+          format: uuid
+          nullable: true
+        subtotal:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          readOnly: true
+        discount_total:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          readOnly: true
+        tax_total:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          readOnly: true
+        total:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          readOnly: true
+        paid_total:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          readOnly: true
+        change:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          readOnly: true
+        occurred_at:
+          type: string
+          format: date-time
+        notes:
+          type: string
+          nullable: true
+        cancelled_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        cancellation_reason:
+          type: string
+          readOnly: true
+          nullable: true
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/SaleLine'
+        payments:
+          type: array
+          items:
+            $ref: '#/components/schemas/SalePayment'
+      required:
+      - branch_id
+      - cancellation_reason
+      - cancelled_at
+      - change
+      - created_at
+      - device_id
+      - discount_total
+      - folio
+      - is_active
+      - lines
+      - paid_total
+      - payments
+      - seller_id
+      - state_id
+      - subtotal
+      - tax_total
+      - total
+      - updated_at
+    SaleCancelRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+      required:
+      - reason
+    SaleLine:
+      type: object
+      description: |-
+        Al vender solo se envían la variante, la cantidad y el descuento.
+
+        El precio, la descripción y los impuestos los pone el servidor con lo que
+        dice el catálogo: nunca se confía en un precio enviado por el cliente.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        variant_id:
+          type: string
+          format: uuid
+        description:
+          type: string
+          readOnly: true
+        quantity:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,11}(?:\.\d{0,3})?$
+        unit_price:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          readOnly: true
+        discount:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+        tax:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          readOnly: true
+        total:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          readOnly: true
+        taxes:
+          type: array
+          items:
+            $ref: '#/components/schemas/SaleLineTax'
+          readOnly: true
+      required:
+      - description
+      - id
+      - quantity
+      - tax
+      - taxes
+      - total
+      - unit_price
+      - variant_id
+    SaleLineRequest:
+      type: object
+      description: |-
+        Al vender solo se envían la variante, la cantidad y el descuento.
+
+        El precio, la descripción y los impuestos los pone el servidor con lo que
+        dice el catálogo: nunca se confía en un precio enviado por el cliente.
+      properties:
+        variant_id:
+          type: string
+          format: uuid
+        quantity:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,11}(?:\.\d{0,3})?$
+        discount:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+      required:
+      - quantity
+      - variant_id
+    SaleLineTax:
+      type: object
+      properties:
+        tax_id:
+          type: string
+          format: uuid
+          readOnly: true
+        rate:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,4})?$
+          readOnly: true
+        amount:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          readOnly: true
+      required:
+      - amount
+      - rate
+      - tax_id
+    SalePayment:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        payment_method:
+          type: string
+          format: uuid
+        payment_method_name:
+          type: string
+          readOnly: true
+        amount:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+        reference:
+          type: string
+          nullable: true
+          maxLength: 80
+      required:
+      - amount
+      - id
+      - payment_method
+      - payment_method_name
+    SalePaymentRequest:
+      type: object
+      properties:
+        payment_method:
+          type: string
+          format: uuid
+        amount:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+        reference:
+          type: string
+          nullable: true
+          maxLength: 80
+      required:
+      - amount
+      - payment_method
+    SaleRequest:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        customer_id:
+          type: string
+          format: uuid
+          nullable: true
+        occurred_at:
+          type: string
+          format: date-time
+        notes:
+          type: string
+          nullable: true
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/SaleLineRequest'
+        payments:
+          type: array
+          items:
+            $ref: '#/components/schemas/SalePaymentRequest'
+      required:
+      - lines
+      - payments
+    SessionBusiness:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        business_type_id:
+          type: integer
+        time_zone_id:
+          type: integer
+        logo_url:
+          type: string
+          nullable: true
+      required:
+      - business_type_id
+      - id
+      - logo_url
+      - name
+      - time_zone_id
+    SessionDevice:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        series:
+          type: string
+        branch_id:
+          type: string
+          format: uuid
+      required:
+      - branch_id
+      - id
+      - name
+      - series
+    SessionGrant:
+      type: object
+      properties:
+        access_token:
+          type: string
+        expires_in:
+          type: integer
+        refresh_token:
+          type: string
+          description: Vacío cuando la sesión viaja por cookie.
+        summary:
+          $ref: '#/components/schemas/SessionSummary'
+      required:
+      - access_token
+      - expires_in
+      - refresh_token
+      - summary
+    SessionSummary:
+      type: object
+      description: 'Lo que la app necesita saber de la sesión: quién, dónde y qué
+        puede hacer.'
+      properties:
+        user:
+          $ref: '#/components/schemas/SessionUser'
+        business:
+          $ref: '#/components/schemas/SessionBusiness'
+        role:
+          $ref: '#/components/schemas/NamedReference'
+        is_owner:
+          type: boolean
+        permissions:
+          type: array
+          items:
+            type: string
+        all_branches:
+          type: boolean
+        branches:
+          type: array
+          items:
+            $ref: '#/components/schemas/NamedReference'
+        device:
+          allOf:
+          - $ref: '#/components/schemas/SessionDevice'
+          nullable: true
+        session_id:
+          type: string
+          format: uuid
+      required:
+      - all_branches
+      - branches
+      - business
+      - device
+      - is_owner
+      - permissions
+      - role
+      - session_id
+      - user
+    SessionUser:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        email:
+          type: string
+          nullable: true
+        photo_url:
+          type: string
+          nullable: true
+        cover_url:
+          type: string
+          nullable: true
+        icon:
+          type: string
+          nullable: true
+        theme_id:
+          type: integer
+      required:
+      - cover_url
+      - email
+      - icon
+      - id
+      - name
+      - photo_url
+      - theme_id
+    StoredFile:
+      type: object
+      description: Una imagen ya guardada. `url` es lo que se asigna al producto,
+        al perfil o al negocio.
+      properties:
+        id:
+          type: string
+          format: uuid
+        url:
+          type: string
+          readOnly: true
+        content_type:
+          type: string
+          readOnly: true
+        size:
+          type: integer
+          maximum: 2147483647
+          minimum: -2147483648
+      required:
+      - content_type
+      - size
+      - url
+    Tax:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        is_active:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        name:
+          type: string
+          maxLength: 60
+        tax_type_id:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+        rate:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,4})?$
+        is_default:
+          type: boolean
+      required:
+      - created_at
+      - is_active
+      - name
+      - rate
+      - tax_type_id
+      - updated_at
+    TaxRequest:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        tax_type_id:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+        rate:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,4})?$
+        is_default:
+          type: boolean
+      required:
+      - name
+      - rate
+      - tax_type_id
+    Variant:
+      type: object
+      description: Variante con los datos de su producto, para buscar qué vender.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        is_active:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        product_id:
+          type: string
+          format: uuid
+          readOnly: true
+        product_name:
+          type: string
+          readOnly: true
+        unit_id:
+          type: integer
+          readOnly: true
+        tax_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          readOnly: true
+        name:
+          type: string
+          nullable: true
+          maxLength: 100
+        sku:
+          type: string
+          maxLength: 40
+        price:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+        cost:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,10}(?:\.\d{0,4})?$
+      required:
+      - created_at
+      - is_active
+      - price
+      - product_id
+      - product_name
+      - sku
+      - tax_ids
+      - unit_id
+      - updated_at
+    VariantRequest:
+      type: object
+      description: Variante con los datos de su producto, para buscar qué vender.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          nullable: true
+          maxLength: 100
+        sku:
+          type: string
+          minLength: 1
+          maxLength: 40
+        price:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+        cost:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,10}(?:\.\d{0,4})?$
+      required:
+      - price
+      - sku
+  securitySchemes:
+    tokenMitsu:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

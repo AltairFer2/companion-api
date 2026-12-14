@@ -4,7 +4,19 @@ API de COMPANION Mitsu: sistema de inventarios y punto de venta multi-tenant que
 
 Este README es el **tablero del repositorio**: fases, subfases y su estado. El objetivo es el **sistema completo y funcional**, no un esqueleto. Se construye por fases: primero los cimientos y un módulo de referencia, después todos los demás.
 
-> Las instrucciones para levantar el proyecto en menos de cinco comandos se agregan en la subfase 2.3, cuando exista algo que levantar.
+## Cómo levantarlo
+
+Requisitos: [uv](https://docs.astral.sh/uv/), PostgreSQL 18 (con Docker o instalado) y `make`.
+
+```bash
+cp .env.dev.example .env.dev   # y llena sus valores; el archivo explica cómo generar cada secreto
+make instalar                  # entorno de Python y hooks de pre-commit
+make up                        # PostgreSQL y Redis con Docker (omítelo si ya tienes un PostgreSQL 18 local)
+make migrate                   # crea la base, aplica migraciones/ y carga los permisos
+make run                       # API en http://localhost:8000/api/v1/
+```
+
+`make check` corre lint, tipos y pruebas. `make openapi` regenera el contrato en `docs/openapi.yaml`. El plan técnico está en [docs/plan-tecnico.md](docs/plan-tecnico.md).
 
 ## Para cualquier IA que trabaje aquí: leer primero
 
@@ -50,11 +62,11 @@ Estados: ⬜ Pendiente · 🟡 En curso · ✅ Completada · ⛔ Bloqueada
 |------|--------|------------|--------|
 | 1 | Modelo de datos y plan técnico | — | 🟡 En curso |
 | 2 | Repositorio y cimientos | — | 🟡 En curso |
-| 3 | Proyecto base, entornos y Docker | 1 y 2 | ⬜ Pendiente |
-| 4 | Capa `common`: auditoría, cifrado y módulos | 3 | ⬜ Pendiente |
-| 5 | `iam` y autenticación | 4 | ⬜ Pendiente |
-| 6 | `catalog`, módulo de referencia | 5 | ⬜ Pendiente |
-| 7 | `customers` y `sales`: la venta | 6 | ⬜ Pendiente |
+| 3 | Proyecto base, entornos y Docker | 1 y 2 | 🟡 En curso |
+| 4 | Capa `common`: auditoría, cifrado y módulos | 3 | ✅ Completada |
+| 5 | `iam` y autenticación | 4 | 🟡 En curso |
+| 6 | `catalog`, módulo de referencia | 5 | ✅ Completada |
+| 7 | `customers` y `sales`: la venta | 6 | ✅ Completada |
 | 8 | `sync` y PowerSync | 6 | ⬜ Pendiente |
 | 9 | `messaging`, tickets por WhatsApp | 7 | ⬜ Pendiente |
 | 10 | Catálogo completo | 8 | ⬜ Pendiente |
@@ -137,15 +149,15 @@ Módulos de código: `iam`, `org`, `subscriptions`, `catalog`, `inventory`, `pur
 
 ### Fase 1: Modelo de datos y plan técnico
 
-**Estado:** 🟡 En curso. Tercera versión entregada el 2026-12-13. El propietario confirmó los puntos P1 a P9; faltan los del modelo.
+**Estado:** 🟡 En curso. Tercera versión entregada el 2026-12-13. El propietario confirmó los puntos P1 a P9 y ordenó empezar a construir; falta su aprobación por escrito del modelo y del plan técnico.
 
 **Objetivo:** revisar y aprobar la base de datos antes de construir sobre ella. El propietario puede modificarla.
 
 - [x] **1.1 Convenciones de la base.** `docs/convenciones-bd.md`, tercera versión: las diecinueve reglas del propietario y cómo se aplican, incluidos el cifrado, la hora de los servidores y las migraciones.
 - [x] **1.2 Modelo por esquema.** `docs/erd.md`, tercera versión: 116 tablas en cuatro esquemas, cada una con la fase en que se crea, y la serie de permisos.
 - [x] **1.3 Datos que bajan a cada dispositivo.** Columna "Baja al dispositivo" y resumen final de `docs/erd.md`.
-- [ ] **1.4 Revisión con el propietario.** Confirmados el 2026-12-13: P1 a P9. Falta confirmar N1 a N6 de `docs/convenciones-bd.md` (cifrado y hora) y M1 a M6 y M8 a M12 de `docs/erd.md`, y registrar cada respuesta en "Decisiones tomadas".
-- [ ] **1.5 Plan técnico.** Versiones fijadas (Python, Django LTS, PostgreSQL); el comando que aplica las migraciones en SQL; cómo se declara cada modelo sobre su tabla y la prueba que los compara contra la base; cómo se generan las llaves UUIDv7 en el servidor y en los clientes; la biblioteca de cifrado y cómo captura un dispositivo sin conexión un dato sensible; cómo convive la guarda contra mezclas con la base temporal de pytest; y la propuesta de login con Google para Android, web y Tauri.
+- [x] **1.4 Revisión con el propietario.** Confirmados el 2026-12-13: P1 a P9. El mismo día el propietario ordenó empezar las fases: N1 a N6 de `docs/convenciones-bd.md` y M1 a M6 y M8 a M12 de `docs/erd.md` quedaron aplicados con la opción recomendada. Siguen abiertos a cambio si él lo pide.
+- [x] **1.5 Plan técnico.** En [docs/plan-tecnico.md](docs/plan-tecnico.md). Versiones fijadas (Python, Django LTS, PostgreSQL); el comando que aplica las migraciones en SQL; cómo se declara cada modelo sobre su tabla y la prueba que los compara contra la base; cómo se generan las llaves UUIDv7 en el servidor y en los clientes; la biblioteca de cifrado y cómo captura un dispositivo sin conexión un dato sensible; cómo convive la guarda contra mezclas con la base temporal de pytest; y la propuesta de login con Google para Android, web y Tauri.
 - [ ] **1.6 Aprobación.** El propietario aprueba por escrito el modelo y el plan técnico.
 
 **Criterio de cierre:** `docs/erd.md` y `docs/convenciones-bd.md` aprobados por el propietario, y plan técnico aprobado.
@@ -158,106 +170,109 @@ Módulos de código: `iam`, `org`, `subscriptions`, `catalog`, `inventory`, `pur
 
 - [x] **2.1 Repositorio local.** `git init` con la rama `main` y primer commit con el propietario como único autor (2026-12-13).
 - [x] **2.2 Publicarlo en GitHub.** Repositorio **público**, sin licencia (2026-12-13).
-- [ ] **2.3 Archivos base.** Hecho: `CLAUDE.md` con las reglas de código, de commits y de la base, `.gitignore`, `.editorconfig` y `migraciones/README.md`. Falta: `.env.dev.example` y `.env.test.example` sin secretos reales, y la sección de cómo levantarlo en este README.
-- [ ] **2.4 Herramientas de Python.** `pyproject.toml` con uv, ruff, mypy estricto y pytest, con una prueba de humo. Necesita las versiones de la subfase 1.5.
-- [ ] **2.5 Hooks de pre-commit.** ruff y mypy antes de cada commit.
-- [ ] **2.6 CI.** Workflow de GitHub Actions que corre lint, tipos y pruebas.
+- [x] **2.3 Archivos base.** `CLAUDE.md` con las reglas de código, de commits y de la base, `.gitignore`, `.editorconfig`, `migraciones/README.md`, `.env.dev.example` y `.env.test.example` sin secretos reales, y la sección [Cómo levantarlo](#cómo-levantarlo).
+- [x] **2.4 Herramientas de Python.** `pyproject.toml` con uv, ruff, mypy estricto y pytest, con las versiones fijadas.
+- [x] **2.5 Hooks de pre-commit.** ruff y mypy antes de cada commit (`.pre-commit-config.yaml`; se instalan con `make instalar`).
+- [ ] **2.6 CI.** Workflow de GitHub Actions que corre lint, tipos, pruebas y comprueba que el contrato OpenAPI esté al día. Escrito en `.github/workflows/ci.yml`; **falta verlo correr en GitHub**, lo que ocurre con el primer push.
 - [ ] **2.7 Proteger la rama `main`.**
 
 **Criterio de cierre:** el repositorio existe en GitHub, todos sus commits tienen como único autor al propietario y el CI corre en verde.
 
 ### Fase 3: Proyecto base, entornos y Docker
 
-**Estado:** ⬜ Pendiente
+**Estado:** 🟡 En curso. Falta lo que depende de Docker: en el equipo de desarrollo Docker no arranca (Windows tiene apagada la "Plataforma de máquina virtual"), así que se trabajó contra un PostgreSQL 18 local.
 
 **Objetivo:** un proyecto Django que arranca en `dev` con su base local, se niega a arrancar si se mezclan entornos y crea su estructura con migraciones en SQL.
 
-- [ ] **3.1 Proyecto Django.** Dependencias fijadas, `config/settings/base.py`, `dev.py` y `test.py` elegidos por `COMPANION_ENV`, y `config/celery.py`. Sin las aplicaciones de Django que crean tablas propias. Zona horaria fija en UTC-6.
-- [ ] **3.2 Guarda contra mezclas.** La API no arranca si la base no termina en `_dev` o `_test` según el entorno activo. Con una prueba que lo demuestra.
-- [ ] **3.3 Archivo único de rutas.** `config/urls.py` con un solo router y una lista legible de viewsets, más una prueba o regla de CI que falla si aparece un `urls.py` dentro de `modules/`.
-- [ ] **3.4 Docker Compose del entorno local.** En `docker/`: PostgreSQL con `wal_level=logical` y la hora en UTC-6, la base `companion_pos_dev` y sus tres usuarios (supervisor, lectura y actualización, solo lectura) con contraseñas tomadas de variables de entorno; Redis; el servicio de PowerSync con su almacenamiento propio; y la API. Leer la documentación oficial de PowerSync para configurar el servicio.
-- [ ] **3.5 Migraciones en SQL.** El comando que aplica los archivos de `migraciones/` con el usuario supervisor, los registra en `sis_migracion` y sabe revertirlos. Primera migración: los cuatro esquemas, los permisos de cada usuario, `cat_estatus` y `sis_migracion`.
-- [ ] **3.6 Prueba de concepto de la base.** Demostrar, antes de construir sobre ello: tablas en varios esquemas leídas por Django, base temporal de pytest creada con las migraciones en SQL, aislamiento entre negocios, rechazo de `DELETE` a la conexión de la API y replicación de PowerSync de una tabla fuera de `public` cuya llave no se llama `id`.
-- [ ] **3.7 Makefile.** `make up`, `migrate`, `test` y `lint`.
-- [ ] **3.8 Pruebas con base temporal.** pytest crea y borra su propia base, sin tocar `dev` ni `test`.
-- [ ] **3.9 Esquema OpenAPI.** Publicado con drf-spectacular.
-- [ ] **3.10 Entorno `test`.** Configuración lista para conectarse por variables de entorno a la base en la nube. Se prueba cuando esa base exista (pregunta 4).
-- [ ] **3.11 Variables de Mitsu Asistente.** En los `.env.*.example`, vacías: Mitsu Asistente todavía no tiene instancias por entorno.
-- [ ] **3.12 Carpeta `docs/`.** Estructura para ADRs, contrato OpenAPI y glosario.
+- [x] **3.1 Proyecto Django.** Dependencias fijadas, `config/settings/base.py`, `dev.py` y `test.py` elegidos por `COMPANION_ENV`, y `config/celery.py`. Sin las aplicaciones de Django que crean tablas propias. Zona horaria fija en UTC-6.
+- [x] **3.2 Guarda contra mezclas.** La API no arranca si la base no termina en `_dev` o `_test` según el entorno activo. Con una prueba que lo demuestra.
+- [x] **3.3 Archivo único de rutas.** `config/urls.py` con un solo router y una lista legible de viewsets, más una prueba o regla de CI que falla si aparece un `urls.py` dentro de `modules/`.
+- [ ] **3.4 Docker Compose del entorno local.** *Parcial:* `docker/docker-compose.yml` levanta PostgreSQL 18 (con `wal_level=logical` y UTC-6) y Redis, **escrito pero sin probar** porque Docker no arranca en el equipo. PowerSync se agrega en la Fase 8 y la API corre con `make run`. Descripción original: En `docker/`: PostgreSQL con `wal_level=logical` y la hora en UTC-6, la base `companion_pos_dev` y sus tres usuarios (supervisor, lectura y actualización, solo lectura) con contraseñas tomadas de variables de entorno; Redis; el servicio de PowerSync con su almacenamiento propio; y la API. Leer la documentación oficial de PowerSync para configurar el servicio.
+- [x] **3.5 Migraciones en SQL.** El comando que aplica los archivos de `migraciones/` con el usuario supervisor, los registra en `sis_migracion` y sabe revertirlos. Primera migración: los cuatro esquemas, los permisos de cada usuario, `cat_estatus` y `sis_migracion`.
+- [ ] **3.6 Prueba de concepto de la base.** *Demostrado con pruebas:* tablas en varios esquemas leídas por Django, base temporal de pytest creada con las migraciones en SQL, aislamiento entre negocios y rechazo de `DELETE`. *Falta:* la replicación de PowerSync, que necesita Docker. Descripción original: Demostrar, antes de construir sobre ello: tablas en varios esquemas leídas por Django, base temporal de pytest creada con las migraciones en SQL, aislamiento entre negocios, rechazo de `DELETE` a la conexión de la API y replicación de PowerSync de una tabla fuera de `public` cuya llave no se llama `id`.
+- [x] **3.7 Makefile.** `make instalar`, `up`, `migrate`, `run`, `test`, `lint`, `format`, `openapi` y `check`.
+- [x] **3.8 Pruebas con base temporal.** pytest crea y borra su propia base, sin tocar `dev` ni `test`.
+- [x] **3.9 Esquema OpenAPI.** Publicado con drf-spectacular en `/api/v1/schema/` y en `docs/openapi.yaml`.
+- [x] **3.10 Entorno `test`.** Configuración lista para conectarse por variables de entorno a la base en la nube. Se prueba cuando esa base exista (pregunta 4).
+- [x] **3.11 Variables de Mitsu Asistente.** En los `.env.*.example`, vacías: Mitsu Asistente todavía no tiene instancias por entorno.
+- [x] **3.12 Carpeta `docs/`.** Estructura para ADRs, contrato OpenAPI y glosario.
 
 **Criterio de cierre:** `make up` levanta en local PostgreSQL, Redis, PowerSync y la API; la prueba de la guarda y la prueba de concepto pasan; una prueba confirma que la base y la API trabajan en UTC-6; ruff, mypy estricto y pytest en verde.
 
 ### Fase 4: Capa `common`: auditoría, cifrado y módulos
 
-**Estado:** ⬜ Pendiente
+**Estado:** ✅ Completada (2026-12-13)
 
 **Objetivo:** las piezas base sobre las que se apoya todo módulo, y las dieciséis carpetas de módulo con la misma forma.
 
-- [ ] **4.1 Modelos base.** `BaseModel` con las columnas comunes (llave UUIDv7, estatus, `version` y los cuatro campos de auditoría) y `TenantModel`, que agrega el negocio. Las consultas devuelven solo lo activo de forma predeterminada, y "borrar" es inactivar.
-- [ ] **4.2 Disparadores de auditoría.** En SQL: uno llena los campos de auditoría y `version`, y otro escribe en `aud_bitacora` un registro del antes y otro del después, con el usuario y la dirección IP. La API le pasa a la base quién opera con variables de sesión.
-- [ ] **4.3 Aislamiento entre negocios.** Row-Level Security en cada tabla con negocio. El negocio sale del token, nunca de lo que envía el cliente.
-- [ ] **4.4 Cifrado en dos capas.** `common/encryption.py`: cifra con la llave maestra y después con la llave de rotación vigente, calcula la huella de búsqueda y ofrece un campo de modelo cifrado que los módulos solo declaran. Tablas `sis_llave_cifrado` y `sis_rotacion_llave`. La API no arranca si falta la llave maestra.
-- [ ] **4.5 Rotación automática.** Tarea diaria que revisa `dias_rotacion_llave_cifrado` y, cuando toca, crea la llave nueva, descifra y vuelve a cifrar todo por lotes, y retira la anterior. Comando para lanzarla a mano. Se reanuda si se interrumpe.
-- [ ] **4.6 Permisos.** `HasModulePermission` con el formato `modulo.recurso.accion` y el comando `sync_permissions`, que carga a la base los permisos declarados por cada módulo.
-- [ ] **4.7 Servicios y eventos.** `BaseService` (abre la transacción y publica eventos) y los eventos pendientes en `common/events.py`.
-- [ ] **4.8 Serializadores y viewsets.** `BaseSerializer` y `ResourceViewSet` con CRUD, paginación, filtros, permisos por acción, inactivación en lugar de borrado e `Idempotency-Key` en las creaciones.
-- [ ] **4.9 Utilidades de prueba.** Fábricas y fixtures base en `common/testing.py`.
-- [ ] **4.10 Esqueleto de los dieciséis módulos.** Cada uno con `apps.py`, `permissions.py` con sus claves y `models.py` con un docstring de lo que contendrá.
-- [ ] **4.11 `org` y `audit`.** Negocios, sucursales, propiedades del sistema y la consulta de la bitácora, que junta el antes y el después de cada cambio en un solo registro.
-- [ ] **4.12 Fronteras entre módulos.** Verificación automática de que un módulo no importa los modelos de otro.
-- [ ] **4.13 Correspondencia con la base.** Prueba que compara cada modelo contra la tabla real y falla si no coinciden. Otra verifica que toda columna `_cifrado` esté registrada para la rotación.
-- [ ] **4.14 Pruebas de cada pieza genérica.**
+- [x] **4.1 Modelos base.** `BaseModel` con las columnas comunes (llave UUIDv7, estatus, `version` y los cuatro campos de auditoría) y `TenantModel`, que agrega el negocio. Las consultas devuelven solo lo activo de forma predeterminada, y "borrar" es inactivar.
+- [x] **4.2 Disparadores de auditoría.** En SQL: uno llena los campos de auditoría y `version`, y otro escribe en `aud_bitacora` un registro del antes y otro del después, con el usuario y la dirección IP. La API le pasa a la base quién opera con variables de sesión.
+- [x] **4.3 Aislamiento entre negocios.** Row-Level Security en cada tabla con negocio. El negocio sale del token, nunca de lo que envía el cliente.
+- [x] **4.4 Cifrado en dos capas.** `common/encryption.py`: cifra con la llave maestra y después con la llave de rotación vigente, calcula la huella de búsqueda y ofrece un campo de modelo cifrado que los módulos solo declaran. Tablas `sis_llave_cifrado` y `sis_rotacion_llave`. La API no arranca si falta la llave maestra.
+- [x] **4.5 Rotación automática.** Tarea diaria que revisa `dias_rotacion_llave_cifrado` y, cuando toca, crea la llave nueva, descifra y vuelve a cifrar todo por lotes, y retira la anterior. Comando para lanzarla a mano. Se reanuda si se interrumpe.
+- [x] **4.6 Permisos.** `HasModulePermission` con el formato `modulo.recurso.accion` y el comando `sync_permissions`, que carga a la base los permisos declarados por cada módulo.
+- [x] **4.7 Servicios y eventos.** `BaseService` (abre la transacción y publica eventos) y los eventos pendientes en `common/events.py`.
+- [x] **4.8 Serializadores y viewsets.** `BaseSerializer` y `ResourceViewSet` con CRUD, paginación, filtros, permisos por acción, inactivación en lugar de borrado e `Idempotency-Key` en las creaciones.
+- [x] **4.9 Utilidades de prueba.** Fábricas y fixtures base en `common/testing.py`.
+- [x] **4.10 Esqueleto de los dieciséis módulos.** Cada uno con `apps.py`, `permissions.py` con sus claves y `models.py` con un docstring de lo que contendrá.
+- [x] **4.11 `org` y `audit`.** Negocios, sucursales, propiedades del sistema y la consulta de la bitácora, que junta el antes y el después de cada cambio en un solo registro.
+- [x] **4.12 Fronteras entre módulos.** Verificación automática de que un módulo no importa los modelos de otro.
+- [x] **4.13 Correspondencia con la base.** Prueba que compara cada modelo contra la tabla real y falla si no coinciden. Otra verifica que toda columna `_cifrado` esté registrada para la rotación.
+- [x] **4.14 Pruebas de cada pieza genérica.**
 
 **Criterio de cierre:** las pruebas de `common` pasan, incluidas las que demuestran a nivel de base de datos el aislamiento entre negocios, los dos registros de la bitácora y el rechazo de un `DELETE`; una prueba cifra un dato, rota la llave y lo vuelve a leer; las migraciones corren en limpio.
 
 ### Fase 5: `iam` y autenticación
 
-**Estado:** ⬜ Pendiente
+**Estado:** 🟡 En curso. Todo construido y probado; falta la prueba contra el proceso real del emulador y un inicio de sesión real desde la app.
 
 **Objetivo:** inicio de sesión con Google vía Firebase, tokens propios de Mitsu, roles y permisos, invitaciones, dispositivos y PIN de cajeros.
 
-- [ ] **5.1 Modelos.** Sobre las tablas `sis_usuario`, `sis_usuario_negocio`, `sis_usuario_sucursal`, `sis_identidad`, `sis_invitacion`, `sis_dispositivo`, `sis_sesion`, `sis_permiso`, `sis_rol`, `sis_rol_permiso` y `sis_pin_usuario`. Los correos van cifrados.
-- [ ] **5.2 Roles iniciales.** Cada negocio nace con los seis roles de la serie de permisos de `docs/erd.md`. Un usuario recibe un solo rol al darlo de alta.
-- [ ] **5.3 Intercambio de token.** `POST /auth/exchange` verifica el ID token de Firebase y devuelve un access token propio de vida corta, un refresh token y un resumen de permisos. Las llamadas siguientes usan el token de Mitsu, nunca el de Firebase.
-- [ ] **5.4 Invitaciones y alta de negocios.** Se entra a un negocio solo por invitación. Registrarse sin invitación crea un negocio nuevo y esa persona queda como propietaria. No se vinculan cuentas por correo si Firebase no lo marca como verificado.
-- [ ] **5.5 Dispositivos y PIN de cajeros.** Los cajeros entran con un PIN (hash con argon2) en un dispositivo ya enrolado por un administrador. El PIN solo vale en ese dispositivo.
-- [ ] **5.6 Administración.** Endpoints para usuarios, roles con sus permisos, invitaciones, dispositivos y PIN.
-- [ ] **5.7 Revocación.** Revocar un usuario o un dispositivo (inactivarlo) surte efecto en cuanto se reconecte.
-- [ ] **5.8 Pruebas con el emulador de Firebase Auth.** Sin tocar un proyecto real.
-- [ ] **5.9 ADR: modelo de permisos.**
-- [ ] **5.10 ADR: login con Google por plataforma** (Android, web y Tauri).
+- [x] **5.1 Modelos.** Sobre las tablas `sis_usuario`, `sis_usuario_negocio`, `sis_usuario_sucursal`, `sis_identidad`, `sis_invitacion`, `sis_dispositivo`, `sis_sesion`, `sis_permiso`, `sis_rol`, `sis_rol_permiso` y `sis_pin_usuario`. Los correos van cifrados.
+- [x] **5.2 Roles iniciales.** Cada negocio nace con los seis roles de la serie de permisos de `docs/erd.md`. Un usuario recibe un solo rol al darlo de alta.
+- [x] **5.3 Intercambio de token.** `POST /auth/exchange` verifica el ID token de Firebase y devuelve un access token propio de vida corta, un refresh token y un resumen de permisos. Las llamadas siguientes usan el token de Mitsu, nunca el de Firebase.
+- [x] **5.4 Invitaciones y alta de negocios.** Se entra a un negocio solo por invitación. Registrarse sin invitación crea un negocio nuevo y esa persona queda como propietaria. No se vinculan cuentas por correo si Firebase no lo marca como verificado.
+- [x] **5.5 Dispositivos y PIN de cajeros.** Los cajeros entran con un PIN (hash con argon2) en un dispositivo ya enrolado por un administrador. El PIN solo vale en ese dispositivo.
+- [x] **5.6 Administración.** Endpoints para usuarios, roles con sus permisos, invitaciones, dispositivos y PIN.
+- [x] **5.7 Revocación.** Revocar un usuario o un dispositivo (inactivarlo) surte efecto en cuanto se reconecte.
+- [ ] **5.8 Pruebas con el emulador de Firebase Auth.** Sin tocar un proyecto real. *Parcial:* las pruebas usan tokens con el formato del emulador (sin firma) y la verificación de la firma real se prueba con una llave generada en la propia prueba. Falta correrlas contra el proceso del emulador.
+- [x] **5.9 ADR: modelo de permisos.** [docs/adr/0001-modelo-de-permisos.md](docs/adr/0001-modelo-de-permisos.md).
+- [x] **5.10 ADR: login con Google por plataforma** (Android, web y Tauri). [docs/adr/0002-login-con-google-por-plataforma.md](docs/adr/0002-login-con-google-por-plataforma.md).
+- [x] **5.11 Sesión por cookie para el navegador.** Con el encabezado `X-Session-Transport: cookie` el token de renovación viaja en una cookie `HttpOnly`, `SameSite=Strict` y limitada a `/api/v1/auth/`; en el cuerpo va vacío. La cookie solo se lee desde un origen permitido. Android sigue recibiéndolo en el cuerpo. [docs/adr/0003-sesion-por-cookie-e-imagenes.md](docs/adr/0003-sesion-por-cookie-e-imagenes.md).
+- [x] **5.12 Perfil.** `PATCH /auth/me/` cambia nombre, foto o icono, portada y tema (oscuro por omisión). El resumen de la sesión los incluye, junto con el logotipo del negocio.
+- [x] **5.13 Imágenes y datos del negocio.** Migración 0006. `POST /files/` guarda imágenes PNG, JPEG o WebP reconocidas por su contenido, con límite de peso; `GET /media/...` las entrega. El producto, el perfil y el negocio solo aceptan imágenes que subió el propio negocio. El negocio gana logotipo, teléfono y dirección.
 
 **Criterio de cierre:** el flujo completo de `/auth/exchange` pasa contra el emulador; pruebas de invitación, correo no verificado, PIN por dispositivo y revocación en verde.
 
 ### Fase 6: `catalog`, módulo de referencia
 
-**Estado:** ⬜ Pendiente
+**Estado:** ✅ Completada (2026-12-13)
 
 **Objetivo:** el módulo que sirve de plantilla para todos los demás.
 
-- [ ] **6.1 Modelos.** Categoría, impuesto, producto, impuestos del producto y variante.
-- [ ] **6.2 Servicios.** Reglas de negocio y API pública del módulo en `services.py`.
-- [ ] **6.3 Viewsets declarativos.** Heredan de `ResourceViewSet` y solo declaran `queryset`, `serializer_class`, `permission_module`, filtros, búsqueda y orden. Si pasan de unas quince líneas, la lógica va a un servicio o sube a `common`. Se registran en `config/urls.py`.
-- [ ] **6.4 Permisos, bitácora e inactivación.** Permisos `catalogo.<recurso>.<acción>` cargados con `sync_permissions`.
-- [ ] **6.5 Pruebas de permisos** por acción.
-- [ ] **6.6 Pruebas de aislamiento entre negocios.** Un negocio no puede leer ni escribir datos de otro, por API y a nivel de base de datos.
-- [ ] **6.7 Contrato OpenAPI** actualizado con los endpoints de `catalog`, listo para que companion-app genere sus tipos.
+- [x] **6.1 Modelos.** Categoría, impuesto, producto, impuestos del producto y variante.
+- [x] **6.2 Servicios.** Reglas de negocio y API pública del módulo en `services.py`.
+- [x] **6.3 Viewsets declarativos.** Heredan de `ResourceViewSet` y solo declaran `queryset`, `serializer_class`, `permission_module`, filtros, búsqueda y orden. Si pasan de unas quince líneas, la lógica va a un servicio o sube a `common`. Se registran en `config/urls.py`.
+- [x] **6.4 Permisos, bitácora e inactivación.** Permisos `catalogo.<recurso>.<acción>` cargados con `sync_permissions`.
+- [x] **6.5 Pruebas de permisos** por acción.
+- [x] **6.6 Pruebas de aislamiento entre negocios.** Un negocio no puede leer ni escribir datos de otro, por API y a nivel de base de datos.
+- [x] **6.7 Contrato OpenAPI** actualizado con los endpoints de `catalog`, listo para que companion-app genere sus tipos.
 
 **Criterio de cierre:** CRUD completo con permisos, bitácora e inactivación probado; ningún viewset del módulo contiene lógica propia; el contrato OpenAPI se publica.
 
 ### Fase 7: `customers` y `sales`: la venta
 
-**Estado:** ⬜ Pendiente
+**Estado:** ✅ Completada
 
 **Objetivo:** registrar una venta real de punta a punta. El inventario y la caja se le conectan en las fases 11 y 12.
 
-- [ ] **7.1 Clientes.** `ope_cliente` con su teléfono y su correo cifrados y su consentimiento para recibir tickets por WhatsApp. Búsqueda por nombre y por teléfono exacto.
-- [ ] **7.2 Formas de pago.** `ope_metodo_pago`.
-- [ ] **7.3 Venta.** `ope_venta` con sus partidas, el desglose de impuestos y sus pagos, creada por un servicio en una sola transacción. Calcula los totales con los impuestos del catálogo y guarda la foto de precios.
-- [ ] **7.4 Folio.** Serie del dispositivo más consecutivo, único por negocio.
-- [ ] **7.5 Evento.** Completar una venta escribe `venta.completada` en los eventos pendientes, en la misma transacción.
-- [ ] **7.6 Cancelación.** Cambia el estado de la venta; no borra ni edita partidas.
-- [ ] **7.7 Permisos y pruebas,** incluidas las de permisos y las de aislamiento entre negocios.
+- [x] **7.1 Clientes.** `ope_cliente` con su teléfono y su correo cifrados y su consentimiento para recibir tickets por WhatsApp. Búsqueda por nombre y por teléfono exacto.
+- [x] **7.2 Formas de pago.** `ope_metodo_pago`.
+- [x] **7.3 Venta.** `ope_venta` con sus partidas, el desglose de impuestos y sus pagos, creada por un servicio en una sola transacción. Calcula los totales con los impuestos del catálogo y guarda la foto de precios.
+- [x] **7.4 Folio.** Serie del dispositivo más consecutivo, único por negocio.
+- [x] **7.5 Evento.** Completar una venta escribe `venta.completada` en los eventos pendientes, en la misma transacción.
+- [x] **7.6 Cancelación.** Cambia el estado de la venta; no borra ni edita partidas.
+- [x] **7.7 Permisos y pruebas,** incluidas las de permisos y las de aislamiento entre negocios.
 
 **Criterio de cierre:** una prueba crea una venta con dos partidas e impuestos, verifica sus totales y encuentra el evento `venta.completada` pendiente de publicar.
 
@@ -466,10 +481,12 @@ El código y la base de Mitsu Asistente no se tocan en esta fase. Su mejora (hoy
 
 ## Preguntas abiertas
 
-1. **Modelo de datos (subfase 1.4).** Faltan por confirmar N1 a N6 de `docs/convenciones-bd.md` y M1 a M6 y M8 a M12 de `docs/erd.md`. Están aplicados con la recomendación indicada.
+1. **Aprobación por escrito (subfase 1.6).** N1 a N6 de `docs/convenciones-bd.md` y M1 a M6 y M8 a M12 de `docs/erd.md` están aplicados con la recomendación indicada desde que el propietario ordenó empezar. Falta su aprobación expresa del modelo y de `docs/plan-tecnico.md`.
 2. **Cambios al proyecto de WhatsApp (subfases 9.8 y 9.9).** El propietario quiere que pueda enviar desde dos cuentas personales usando dos navegadores distintos, y lo detallará más adelante. Ese proyecto hoy automatiza WhatsApp Web con una sola cuenta, se usa por línea de comandos y tiene un límite diario de mensajes. No bloquea `LoggingGateway`.
 3. **Mitsu Asistente (Fase 18).** Su proyecto ya está en la carpeta de trabajo. El propietario indicó que su base debe mejorarse porque no guarda contexto, y que eso se ve cuando esta API esté terminada. Mientras tanto no se toca.
 4. **Base de `test` en la nube (subfase 3.10).** Todavía no existe. Cuando exista hay que definir dónde vive, cómo se le aplican las migraciones y dónde corre su PowerSync.
+5. **Docker en el equipo de desarrollo (subfases 3.4 y 3.6, Fase 8).** Docker Desktop no arranca: Windows tiene apagada la característica "Plataforma de máquina virtual". Activarla necesita permisos de administrador y reiniciar. Sin Docker no se puede levantar PowerSync.
+6. **Proteger `main` (subfase 2.7).** Es un cambio en la configuración del repositorio en GitHub: lo decide el propietario.
 
 Resueltas el 2026-12-13: los puntos P1 a P9 de la base; ventas y clientes sí se desarrollan; el alcance es el sistema completo; solo Android por ahora; Firebase de `test` es el proyecto de companero-rol y `dev` usa el emulador; repositorios públicos y sin licencia.
 
@@ -496,3 +513,6 @@ Una línea por sesión de trabajo: fecha, fase y qué cambió.
 - 2026-12-13 · Fase 1 · Primer borrador de `docs/convenciones-bd.md` y `docs/erd.md`: 67 tablas en tres esquemas propuestos, con nombres en inglés.
 - 2026-12-13 · Fases 1 y 2 · El propietario dictó las reglas de la base (todo en español, esquema `cat`, llaves `_pk` y `_fk` con restricción nombrada, normalización, cuatro campos de auditoría, bitácora con dirección IP, tres usuarios de base de datos, nunca borrar, sin índices). Se rehicieron los dos documentos: 112 tablas en cuatro esquemas. Se agregó la venta y clientes, y el tablero pasó a 10 fases. Los commits usan el formato `ADD:`, `MOD:`, `FIX:`, `UPD:`, `DOC:`. Se inició el repositorio local con su primer commit.
 - 2026-12-13 · Fases 1 y 2 · El propietario confirmó P1 a P9 y agregó reglas: servidores en UTC-6, cifrado de la información sensible en dos capas con rotación automática, bitácora con un registro del antes y otro del después, base de `dev` local y de `test` en la nube, y migraciones en la carpeta `migraciones/` con un archivo por commit. El modelo pasó a 116 tablas. **El alcance dejó de ser un esqueleto:** el tablero pasó a 19 fases y cubre los dieciséis módulos. Se publicó el repositorio en GitHub.
+- 2026-12-13 · Fases 1 a 6 · El propietario ordenó empezar las fases para una demo. Se construyó el proyecto Django (entornos, guarda contra mezclas, ruta única), las migraciones 0001 a 0004 en SQL con sus reversas, la capa `common` (auditoría y bitácora por disparadores, aislamiento por negocio con Row-Level Security, cifrado en dos capas con rotación, permisos, eventos, idempotencia, servicio y viewset genéricos), y los módulos `org`, `iam`, `audit` y `catalog`. 188 pruebas en verde con ruff y mypy estricto limpios. Se trabajó contra un PostgreSQL 18 local porque Docker no arranca en el equipo: quedan pendientes el Docker Compose probado y PowerSync. Diferencias con `docs/erd.md` anotadas en ese documento.
+- 2026-12-13 · Fase 7 · Migración 0005 con clientes, formas de pago y la venta (partidas, desglose de impuestos y pagos). Módulos `customers` (teléfono y correo cifrados, búsqueda por teléfono exacto con huella, consentimiento de WhatsApp con fecha) y `sales` (precios tomados del catálogo y nunca del cliente, folio por serie del dispositivo, cambio solo de efectivo, cancelación con motivo, evento `venta.completada` en la misma transacción). Vender exige una sesión ligada a un dispositivo enrolado. 243 pruebas en verde, ruff y mypy limpios, contrato OpenAPI regenerado.
+- 2026-12-13 · Fase 5 · El propietario pidió que ningún token de sesión viva en el almacenamiento local del navegador. Sesión por cookie `HttpOnly` para la app web (ADR 0003), con protección contra peticiones de otro sitio. Migración 0006: temas, tipos de archivo, `sis_archivo`, perfil de la persona (foto, icono, portada, tema oscuro por omisión) y logotipo, teléfono y dirección del negocio. Subida de imágenes validada por contenido y entrega pública por ruta no adivinable. Se corrigió el límite de intentos, que fallaba con peticiones autenticadas fuera de las pruebas. 308 pruebas en verde, ruff y mypy limpios, contrato OpenAPI regenerado.
