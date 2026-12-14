@@ -1,0 +1,1 @@
+"""Módulo `inventory`: inventario."""

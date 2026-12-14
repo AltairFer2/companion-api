@@ -1,0 +1,20 @@
+# Se instala con `make instalar`. Usa las herramientas fijadas en pyproject.toml.
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff (lint)
+        entry: uv run ruff check
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff (formato)
+        entry: uv run ruff format --check
+        language: system
+        types: [python]
+      - id: mypy
+        name: mypy (tipos)
+        entry: uv run --env-file .env.dev mypy .
+        language: system
+        types: [python]
+        pass_filenames: false

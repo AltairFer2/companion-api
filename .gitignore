@@ -26,6 +26,7 @@ htmlcov/
 *.sqlite3
 *.log
 respaldos/
+archivos/
 
 # Editores y sistema
 .idea/

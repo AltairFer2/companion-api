@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verificar:
+    name: Lint, tipos y pruebas
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: companion_supervisor
+          POSTGRES_PASSWORD: solo-para-ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    # Valores desechables: solo existen mientras corre este trabajo.
+    env:
+      COMPANION_ENV: dev
+      COMPANION_BD_NOMBRE: companion_pos_dev
+      COMPANION_BD_HOST: localhost
+      COMPANION_BD_PUERTO: "5432"
+      COMPANION_BD_SUPERVISOR_USUARIO: companion_supervisor
+      COMPANION_BD_SUPERVISOR_CONTRASENA: solo-para-ci
+      COMPANION_BD_ESCRITURA_USUARIO: companion_escritura
+      COMPANION_BD_ESCRITURA_CONTRASENA: solo-para-ci-escritura
+      COMPANION_BD_LECTURA_USUARIO: companion_lectura
+      COMPANION_BD_LECTURA_CONTRASENA: solo-para-ci-lectura
+      COMPANION_FIREBASE_PROYECTO: proyecto-de-ci
+      COMPANION_TAREAS_EN_LINEA: si
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+      - name: Dependencias
+        run: uv sync --locked
+      - name: Secretos desechables
+        run: uv run python .github/secretos_ci.py >> "$GITHUB_ENV"
+      - name: Lint
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+      - name: Tipos
+        run: uv run mypy .
+      - name: Pruebas
+        run: uv run pytest
+      - name: Contrato OpenAPI al día
+        run: |
+          uv run python manage.py spectacular --file docs/openapi.yaml --validate
+          git diff --exit-code docs/openapi.yaml

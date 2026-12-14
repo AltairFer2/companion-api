@@ -1,0 +1,91 @@
+[project]
+name = "companion-api"
+version = "0.1.0"
+description = "API de COMPANION Mitsu: inventarios y punto de venta multi-tenant que opera sin internet"
+readme = "README.md"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "django==5.2.20",
+    "djangorestframework==3.18.3",
+    "django-filter==26.2",
+    "drf-spectacular==0.30.0",
+    "psycopg[binary]==3.3.10",
+    "celery==5.7.0",
+    "redis==8.2.0",
+    "cryptography==51.0.1",
+    "pyjwt[crypto]==2.15.1",
+    "argon2-cffi==25.1.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "pytest-django==4.14.0",
+    "factory-boy==3.3.3",
+    "ruff==0.17.7",
+    "mypy==2.4.1",
+    "django-stubs==5.2.9",
+    "djangorestframework-stubs==3.16.9",
+    "pre-commit==4.7.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+extend-exclude = ["migraciones"]
+
+[tool.ruff.lint]
+select = [
+    "E",   # errores de estilo
+    "W",   # advertencias de estilo
+    "F",   # errores lógicos (nombres sin usar, sin definir)
+    "I",   # orden de importaciones
+    "B",   # errores comunes
+    "UP",  # sintaxis moderna
+    "SIM", # simplificaciones
+    "C4",  # comprensiones
+    "DJ",  # reglas de Django
+    "S",   # seguridad
+    "T20", # prohíbe print
+    "RUF",
+]
+ignore = [
+    "RUF001", # los textos en español llevan caracteres que ruff confunde con otros
+    "RUF002",
+    "RUF003",
+    "RUF012", # los atributos de clase de DRF (permission_actions, filterset_fields) son declarativos
+    "DJ001",  # las columnas de texto opcionales ya existen en la base como NULL
+    "DJ008",  # no hay panel de administración que muestre los modelos
+]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S101", "S105", "S106"]
+"tests/**" = ["S101", "S105", "S106"]
+"conftest.py" = ["S101"]
+"common/testing.py" = ["S101", "S105", "S106"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["config", "common", "modules"]
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+plugins = ["mypy_django_plugin.main", "mypy_drf_plugin.main"]
+exclude = ["^\\.venv/"]
+
+[tool.django-stubs]
+django_settings_module = "config.settings"
+
+[[tool.mypy.overrides]]
+module = ["factory.*", "celery.*", "django_filters.*", "argon2.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings"
+python_files = ["test_*.py"]
+testpaths = ["tests", "common", "modules"]
+addopts = "-ra --strict-markers --no-migrations"
+filterwarnings = ["error::RuntimeWarning"]

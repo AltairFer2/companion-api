@@ -1,0 +1,37 @@
+# Entorno local de desarrollo: PostgreSQL y Redis.
+# Se levanta con `make up`, que lee las credenciales de `.env.dev`.
+# El servicio de PowerSync se agrega en la Fase 8.
+name: companion-dev
+
+services:
+  postgres:
+    image: postgres:18
+    # wal_level=logical lo necesita PowerSync. La hora del servidor es siempre UTC-6.
+    command: ["postgres", "-c", "wal_level=logical", "-c", "timezone=Etc/GMT+6"]
+    environment:
+      POSTGRES_USER: ${COMPANION_BD_SUPERVISOR_USUARIO:?falta en .env.dev}
+      POSTGRES_PASSWORD: ${COMPANION_BD_SUPERVISOR_CONTRASENA:?falta en .env.dev}
+      POSTGRES_INITDB_ARGS: "--locale-provider=icu --icu-locale=es-MX --encoding=UTF8"
+      TZ: Etc/GMT+6
+    ports:
+      - "127.0.0.1:${COMPANION_BD_PUERTO:-5432}:5432"
+    volumes:
+      - postgres_datos:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username", "postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:8
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres_datos:
