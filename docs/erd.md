@@ -112,6 +112,9 @@ Llave primaria `smallint` con valores fijos. Cada tabla tiene `clave` (texto cor
 | `cat_tipo_producto` | simple, con variantes, servicio, receta | | 6 |
 | `cat_unidad_medida` | pieza, kilogramo, gramo, litro, metro, caja, paquete, servicio | `abreviatura`, `permite_decimales` | 6 |
 | `cat_tipo_impuesto` | IVA, IEPS | | 6 |
+| `cat_categoria_sugerida` | Categorías que se proponen a cada giro al registrarlo | `id_tipo_negocio_fk`, `orden`, `palabras_clave` (para sugerir la categoría por el nombre del producto) | 6 |
+| `cat_marca_sugerida` | Marcas comunes de cada giro (Scribe, Norma, Bic, Truper…) | `id_tipo_negocio_fk` | 6 |
+| `cat_presentacion_sugerida` | Presentaciones de cada categoría sugerida (Profesional, Raya, 100 hojas…) | `id_categoria_sugerida_fk`, `orden` | 6 |
 | `cat_tipo_movimiento_inventario` | venta, compra, ajuste de entrada, ajuste de salida, traspaso de salida, traspaso de entrada, conteo, devolución, merma | `signo` (suma o resta) | 11 |
 | `cat_tipo_metodo_pago` | efectivo, tarjeta, transferencia, crédito, otro | | 7 |
 | `cat_tipo_movimiento_caja` | entrada, salida | | 12 |
@@ -239,6 +242,7 @@ Todas las tablas llevan `id_negocio_fk`.
 erDiagram
     ope_categoria |o--o{ ope_categoria : "contiene a"
     ope_categoria |o--o{ ope_producto : agrupa
+    ope_marca |o--o{ ope_producto : fabrica
     ope_producto ||--o{ ope_producto_impuesto : "se grava con"
     ope_impuesto ||--o{ ope_producto_impuesto : grava
     ope_producto ||--|{ ope_variante : "se vende como"
@@ -255,8 +259,9 @@ erDiagram
 | Tabla | Para qué | Campos propios | Baja al dispositivo | Fase |
 |-------|----------|----------------|---------------------|-----------|
 | `ope_categoria` | Categoría, con subcategorías | `id_categoria_padre_fk` (nulo), `nombre`, `orden` | Negocio | 6 |
+| `ope_marca` | Marca de los productos | `nombre` (único por negocio) | Negocio | 6 |
 | `ope_impuesto` | Impuesto del negocio, por ejemplo "IVA 16 %" | `id_tipo_impuesto_fk`, `nombre`, `tasa`, `es_predeterminado` | Negocio | 6 |
-| `ope_producto` | Lo que el negocio ofrece | `id_categoria_fk` (nulo), `id_tipo_producto_fk`, `id_unidad_medida_fk`, `nombre`, `descripcion`, `controla_inventario`, `url_imagen` | Negocio | 6 |
+| `ope_producto` | Lo que el negocio ofrece | `id_categoria_fk` (nulo), `id_marca_fk` (nulo), `id_tipo_producto_fk`, `id_unidad_medida_fk`, `nombre`, `descripcion`, `controla_inventario`, `url_imagen` | Negocio | 6 |
 | `ope_producto_impuesto` | Impuestos que gravan un producto | `id_producto_fk`, `id_impuesto_fk` | Negocio | 6 |
 | `ope_variante` | Lo que se vende y se cuenta | `id_producto_fk`, `nombre` (nulo en producto simple), `sku` (único por negocio), `precio`, `costo` | Negocio | 6 |
 | `ope_codigo_barras` | Códigos de una variante, incluido el de la caja | `id_variante_fk`, `codigo` (único por negocio), `piezas` (cuántas representa) | Negocio | 10 |
@@ -303,7 +308,7 @@ erDiagram
 
 | Tabla | Para qué | Campos propios | Baja al dispositivo | Fase |
 |-------|----------|----------------|---------------------|-----------|
-| `ope_cliente` | Cliente | `nombre`, `telefono_cifrado`, `telefono_huella`, `correo_cifrado`, `correo_huella`, `acepta_whatsapp`, `acepto_whatsapp_en`, `limite_credito`, `notas` | Negocio (sin teléfono ni correo) | 7 |
+| `ope_cliente` | Cliente | `nombre`, `telefono_cifrado`, `telefono_huella`, `correo_cifrado`, `correo_huella`, `acepta_whatsapp`, `acepto_whatsapp_en`, `credito_activo`, `limite_credito`, `tasa_credito` (0 o de 2 a 30 %), `es_vip`, `porcentaje_descuento` (0 o de 5 a 50 %, solo VIP), `notas` | Negocio (sin teléfono ni correo) | 7 |
 | `ope_metodo_pago` | Forma de pago del negocio | `nombre`, `id_tipo_metodo_pago_fk` | Negocio | 7 |
 | `ope_venta` | Venta. Solo agregar | `id_sucursal_fk`, `id_dispositivo_fk`, `id_cliente_fk` (nulo), `id_usuario_vendedor_fk`, `folio` (único por negocio), `id_estado_venta_fk`, `subtotal`, `total_descuento`, `total_impuesto`, `total`, `total_pagado`, `cambio`, `ocurrida_en`, `notas` | Sucursal (solo las más recientes) | 7 |
 | `ope_venta_partida` | Partida, con la foto del producto al vender | `id_sucursal_fk`, `id_venta_fk`, `id_variante_fk`, `descripcion`, `cantidad`, `precio_unitario`, `importe_descuento`, `importe_impuesto`, `importe`, `costo_unitario` | Sucursal (recientes) | 7 |

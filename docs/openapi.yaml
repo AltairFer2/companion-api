@@ -204,6 +204,26 @@ paths:
               schema:
                 $ref: '#/components/schemas/SessionGrant'
           description: ''
+  /api/v1/auth/switch/:
+    post:
+      operationId: auth_switch_create
+      description: Pasa la sesión a otro negocio de la persona o a uno que registra.
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SwitchBusinessRequest'
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionGrant'
+          description: ''
   /api/v1/branches/:
     get:
       operationId: branches_list
@@ -423,6 +443,226 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Branch'
+          description: ''
+  /api/v1/brands/:
+    get:
+      operationId: brands_list
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: Un término de búsqueda.
+        schema:
+          type: string
+      tags:
+      - brands
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedBrandList'
+          description: ''
+    post:
+      operationId: brands_create
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      tags:
+      - brands
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BrandRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Brand'
+          description: ''
+  /api/v1/brands/{id}/:
+    get:
+      operationId: brands_retrieve
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este brand.
+        required: true
+      tags:
+      - brands
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Brand'
+          description: ''
+    put:
+      operationId: brands_update
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este brand.
+        required: true
+      tags:
+      - brands
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BrandRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Brand'
+          description: ''
+    patch:
+      operationId: brands_partial_update
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este brand.
+        required: true
+      tags:
+      - brands
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedBrandRequest'
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Brand'
+          description: ''
+    delete:
+      operationId: brands_destroy
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este brand.
+        required: true
+      tags:
+      - brands
+      security:
+      - tokenMitsu: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/brands/{id}/reactivate/:
+    post:
+      operationId: brands_reactivate_create
+      description: |-
+        CRUD con permisos por acción, paginación, filtros e idempotencia.
+
+        - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+        - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+        - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este brand.
+        required: true
+      tags:
+      - brands
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BrandRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Brand'
           description: ''
   /api/v1/businesses/:
     get:
@@ -803,14 +1043,271 @@ paths:
               schema:
                 $ref: '#/components/schemas/Category'
           description: ''
+  /api/v1/credit-accounts/:
+    get:
+      operationId: credit_accounts_list
+      description: 'Cartera de crédito: cada cliente con el crédito activo, deba o
+        no.'
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: Un término de búsqueda.
+        schema:
+          type: string
+      tags:
+      - credit-accounts
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCreditAccountList'
+          description: ''
+  /api/v1/credit-accounts/{id}/:
+    get:
+      operationId: credit_accounts_retrieve
+      description: 'Cartera de crédito: cada cliente con el crédito activo, deba o
+        no.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este customer.
+        required: true
+      tags:
+      - credit-accounts
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditAccount'
+          description: ''
+  /api/v1/credits/:
+    get:
+      operationId: credits_list
+      description: 'Créditos a clientes. Se otorgan, se abonan y se cancelan: no se
+        editan.'
+      parameters:
+      - in: query
+        name: customer_id
+        schema:
+          type: string
+          format: uuid
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      - in: query
+        name: sale_id
+        schema:
+          type: string
+          format: uuid
+      - name: search
+        required: false
+        in: query
+        description: Un término de búsqueda.
+        schema:
+          type: string
+      - in: query
+        name: state_id
+        schema:
+          type: integer
+      tags:
+      - credits
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCreditList'
+          description: ''
+    post:
+      operationId: credits_create
+      description: 'Créditos a clientes. Se otorgan, se abonan y se cancelan: no se
+        editan.'
+      tags:
+      - credits
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreditRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Credit'
+          description: ''
+  /api/v1/credits/{id}/:
+    get:
+      operationId: credits_retrieve
+      description: 'Créditos a clientes. Se otorgan, se abonan y se cancelan: no se
+        editan.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este credit.
+        required: true
+      tags:
+      - credits
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Credit'
+          description: ''
+  /api/v1/credits/{id}/cancel/:
+    post:
+      operationId: credits_cancel_create
+      description: 'Créditos a clientes. Se otorgan, se abonan y se cancelan: no se
+        editan.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este credit.
+        required: true
+      tags:
+      - credits
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreditCancelRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Credit'
+          description: ''
+  /api/v1/credits/{id}/pay/:
+    post:
+      operationId: credits_pay_create
+      description: 'Créditos a clientes. Se otorgan, se abonan y se cancelan: no se
+        editan.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este credit.
+        required: true
+      tags:
+      - credits
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreditPaymentRequestRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditPayment'
+          description: ''
+  /api/v1/credits/{id}/ticket/:
+    get:
+      operationId: credits_ticket_retrieve
+      description: Ticket del crédito; con `?payment=<abono>`, el de ese abono.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este credit.
+        required: true
+      - in: query
+        name: payment
+        schema:
+          type: string
+          format: uuid
+      tags:
+      - credits
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditTicket'
+          description: ''
   /api/v1/customers/:
     get:
       operationId: customers_list
-      description: Clientes. Se buscan por nombre (`search`) o por teléfono exacto
+      description: Clientes. Se buscan por nombre (`search`) o por tel茅fono exacto
         (`phone`).
       parameters:
       - in: query
         name: accepts_whatsapp
+        schema:
+          type: boolean
+      - in: query
+        name: credit_enabled
         schema:
           type: boolean
       - name: ordering
@@ -850,7 +1347,7 @@ paths:
           description: ''
     post:
       operationId: customers_create
-      description: Clientes. Se buscan por nombre (`search`) o por teléfono exacto
+      description: Clientes. Se buscan por nombre (`search`) o por tel茅fono exacto
         (`phone`).
       tags:
       - customers
@@ -872,7 +1369,7 @@ paths:
   /api/v1/customers/{id}/:
     get:
       operationId: customers_retrieve
-      description: Clientes. Se buscan por nombre (`search`) o por teléfono exacto
+      description: Clientes. Se buscan por nombre (`search`) o por tel茅fono exacto
         (`phone`).
       parameters:
       - in: path
@@ -895,7 +1392,7 @@ paths:
           description: ''
     put:
       operationId: customers_update
-      description: Clientes. Se buscan por nombre (`search`) o por teléfono exacto
+      description: Clientes. Se buscan por nombre (`search`) o por tel茅fono exacto
         (`phone`).
       parameters:
       - in: path
@@ -924,7 +1421,7 @@ paths:
           description: ''
     patch:
       operationId: customers_partial_update
-      description: Clientes. Se buscan por nombre (`search`) o por teléfono exacto
+      description: Clientes. Se buscan por nombre (`search`) o por tel茅fono exacto
         (`phone`).
       parameters:
       - in: path
@@ -952,7 +1449,7 @@ paths:
           description: ''
     delete:
       operationId: customers_destroy
-      description: Clientes. Se buscan por nombre (`search`) o por teléfono exacto
+      description: Clientes. Se buscan por nombre (`search`) o por tel茅fono exacto
         (`phone`).
       parameters:
       - in: path
@@ -972,7 +1469,7 @@ paths:
   /api/v1/customers/{id}/reactivate/:
     post:
       operationId: customers_reactivate_create
-      description: Clientes. Se buscan por nombre (`search`) o por teléfono exacto
+      description: Clientes. Se buscan por nombre (`search`) o por tel茅fono exacto
         (`phone`).
       parameters:
       - in: path
@@ -998,6 +1495,31 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Customer'
+          description: ''
+  /api/v1/customers/import/:
+    post:
+      operationId: customers_import_create
+      description: |-
+        Trae registros de un .xlsx o .csv, por ejemplo exportado de otro sistema.
+
+        Sin `confirm` solo revisa y reporta qué haría con cada fila; con
+        `confirm` guarda las filas válidas y omite las que tienen error.
+      tags:
+      - customers
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ImportRequestRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportReport'
           description: ''
   /api/v1/devices/:
     get:
@@ -1870,6 +2392,11 @@ paths:
         - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
       parameters:
       - in: query
+        name: brand
+        schema:
+          type: string
+          format: uuid
+      - in: query
         name: category
         schema:
           type: string
@@ -2091,6 +2618,57 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Product'
+          description: ''
+  /api/v1/products/import/:
+    post:
+      operationId: products_import_create
+      description: |-
+        Trae registros de un .xlsx o .csv, por ejemplo exportado de otro sistema.
+
+        Sin `confirm` solo revisa y reporta qué haría con cada fila; con
+        `confirm` guarda las filas válidas y omite las que tienen error.
+      tags:
+      - products
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ImportRequestRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportReport'
+          description: ''
+  /api/v1/products/suggest/:
+    get:
+      operationId: products_suggest_retrieve
+      description: Categoría, marca y presentaciones que encajan con el nombre que
+        se captura.
+      parameters:
+      - in: query
+        name: category
+        schema:
+          type: string
+      - in: query
+        name: name
+        schema:
+          type: string
+        required: true
+      tags:
+      - products
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductSuggestion'
           description: ''
   /api/v1/properties/:
     get:
@@ -2493,6 +3071,27 @@ paths:
               schema:
                 $ref: '#/components/schemas/Sale'
           description: ''
+  /api/v1/sales/customer-summary/:
+    get:
+      operationId: sales_customer_summary_retrieve
+      description: 'Consumo del cliente: de contado, a crédito y lo que debe.'
+      parameters:
+      - in: query
+        name: customer_id
+        schema:
+          type: string
+        required: true
+      tags:
+      - sales
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerConsumption'
+          description: ''
   /api/v1/taxes/:
     get:
       operationId: taxes_list
@@ -2854,6 +3453,16 @@ paths:
           description: ''
 components:
   schemas:
+    ActionEnum:
+      enum:
+      - created
+      - updated
+      - failed
+      type: string
+      description: |-
+        * `created` - created
+        * `updated` - updated
+        * `failed` - failed
     Branch:
       type: object
       description: |-
@@ -2944,6 +3553,63 @@ components:
       - code
       - name
       - time_zone_id
+    Brand:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        is_active:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        name:
+          type: string
+          maxLength: 80
+      required:
+      - created_at
+      - is_active
+      - name
+      - updated_at
+    BrandRequest:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+      required:
+      - name
     Business:
       type: object
       description: |-
@@ -3137,6 +3803,340 @@ components:
           minimum: -2147483648
       required:
       - name
+    Credit:
+      type: object
+      description: |-
+        Crédito con su calendario, sus abonos y su saldo.
+
+        Al otorgarlo directo se envían el cliente, el importe, el concepto, el plazo
+        y, si se quiere otra que la del cliente, la tasa.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        is_active:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        folio:
+          type: string
+          readOnly: true
+        state_id:
+          type: integer
+          readOnly: true
+        customer_id:
+          type: string
+          format: uuid
+        customer_name:
+          type: string
+          description: En una lista, los nombres de todos los clientes se piden de
+            una vez.
+          readOnly: true
+        sale_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        concept:
+          type: string
+          maxLength: 200
+        amount:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+        rate:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+        interest:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          readOnly: true
+        total:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          readOnly: true
+        term_type_id:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+        number_of_payments:
+          type: integer
+          maximum: 60
+          minimum: 1
+          nullable: true
+        frequency_id:
+          type: integer
+          nullable: true
+        deadline:
+          type: string
+          format: date
+          nullable: true
+        granted_at:
+          type: string
+          format: date-time
+          readOnly: true
+        paid_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        cancelled_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        cancellation_reason:
+          type: string
+          readOnly: true
+          nullable: true
+        paid:
+          type: number
+          format: double
+          readOnly: true
+        balance:
+          type: number
+          format: double
+          readOnly: true
+        schedule:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScheduledPayment'
+          readOnly: true
+        payments:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreditPayment'
+          readOnly: true
+      required:
+      - amount
+      - balance
+      - cancellation_reason
+      - cancelled_at
+      - concept
+      - created_at
+      - customer_id
+      - customer_name
+      - folio
+      - granted_at
+      - interest
+      - is_active
+      - paid
+      - paid_at
+      - payments
+      - sale_id
+      - schedule
+      - state_id
+      - term_type_id
+      - total
+      - updated_at
+    CreditAccount:
+      type: object
+      description: |-
+        Cliente con el crédito activo: cuánto puede deber, a qué tasa y cuánto debe hoy.
+
+        Límite 0: sin límite, y entonces `available` es nulo.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        credit_limit:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          readOnly: true
+        credit_rate:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+          readOnly: true
+        active_credits:
+          type: integer
+          readOnly: true
+        balance:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          readOnly: true
+        available:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          readOnly: true
+          nullable: true
+      required:
+      - active_credits
+      - available
+      - balance
+      - credit_limit
+      - credit_rate
+      - id
+      - name
+    CreditCancelRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+      required:
+      - reason
+    CreditPayment:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        sequence:
+          type: integer
+          readOnly: true
+        payment_type_id:
+          type: integer
+          readOnly: true
+        amount:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          readOnly: true
+        previous_balance:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          readOnly: true
+        new_balance:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          readOnly: true
+        reference:
+          type: string
+          readOnly: true
+          nullable: true
+        notes:
+          type: string
+          readOnly: true
+          nullable: true
+        occurred_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - amount
+      - id
+      - new_balance
+      - notes
+      - occurred_at
+      - payment_type_id
+      - previous_balance
+      - reference
+      - sequence
+    CreditPaymentRequestRequest:
+      type: object
+      properties:
+        amount:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+        payment_type_id:
+          type: integer
+        reference:
+          type: string
+          maxLength: 80
+        notes:
+          type: string
+          maxLength: 200
+      required:
+      - amount
+      - payment_type_id
+    CreditRequest:
+      type: object
+      description: |-
+        Crédito con su calendario, sus abonos y su saldo.
+
+        Al otorgarlo directo se envían el cliente, el importe, el concepto, el plazo
+        y, si se quiere otra que la del cliente, la tasa.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        customer_id:
+          type: string
+          format: uuid
+        concept:
+          type: string
+          minLength: 1
+          maxLength: 200
+        amount:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+        rate:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+        term_type_id:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+        number_of_payments:
+          type: integer
+          maximum: 60
+          minimum: 1
+          nullable: true
+        frequency_id:
+          type: integer
+          nullable: true
+        deadline:
+          type: string
+          format: date
+          nullable: true
+      required:
+      - amount
+      - concept
+      - customer_id
+      - term_type_id
+    CreditTicket:
+      type: object
+      description: |-
+        Ticket de un crédito o de uno de sus abonos.
+
+        Además de estos campos trae su detalle (calendario, abonos, saldo) para
+        quien quiera dibujarlo a su manera.
+      properties:
+        business:
+          type: string
+        title:
+          type: string
+        folio:
+          type: string
+        text:
+          type: string
+          description: El ticket listo para enviar, con el formato de WhatsApp.
+      required:
+      - business
+      - folio
+      - text
+      - title
     Customer:
       type: object
       description: Cliente. Su teléfono y su correo solo se ven aquí, con permiso
@@ -3180,10 +4180,25 @@ components:
           format: date-time
           readOnly: true
           nullable: true
+        credit_enabled:
+          type: boolean
         credit_limit:
           type: string
           format: decimal
           pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+        credit_rate:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+          description: 'Tasa fija sobre el total de sus créditos: 0, o de 2 % a 30
+            %.'
+        is_vip:
+          type: boolean
+        discount_rate:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+          description: 'Descuento del cliente VIP: 0, o de 5 % a 50 %.'
         notes:
           type: string
           nullable: true
@@ -3193,6 +4208,54 @@ components:
       - is_active
       - name
       - updated_at
+    CustomerConsumption:
+      type: object
+      description: Consumo del cliente en el negocio. Lo de crédito va sin el interés.
+      properties:
+        purchases:
+          type: integer
+          description: Ventas completadas.
+        last_purchase_at:
+          type: string
+          format: date-time
+          nullable: true
+        cash:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          description: Pagado de contado.
+        credit:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          description: Llevado a crédito.
+        total:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+        credit_interest:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+        credit_paid:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          description: Abonado a sus créditos.
+        balance:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          description: Lo que debe hoy.
+      required:
+      - balance
+      - cash
+      - credit
+      - credit_interest
+      - credit_paid
+      - last_purchase_at
+      - purchases
+      - total
     CustomerRequest:
       type: object
       description: Cliente. Su teléfono y su correo solo se ven aquí, con permiso
@@ -3221,10 +4284,25 @@ components:
             maxLength: 0
         accepts_whatsapp:
           type: boolean
+        credit_enabled:
+          type: boolean
         credit_limit:
           type: string
           format: decimal
           pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+        credit_rate:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+          description: 'Tasa fija sobre el total de sus créditos: 0, o de 2 % a 30
+            %.'
+        is_vip:
+          type: boolean
+        discount_rate:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+          description: 'Descuento del cliente VIP: 0, o de 5 % a 50 %.'
         notes:
           type: string
           nullable: true
@@ -3367,6 +4445,98 @@ components:
           format: binary
       required:
       - file
+    ImportField:
+      type: object
+      properties:
+        key:
+          type: string
+        title:
+          type: string
+        is_required:
+          type: boolean
+      required:
+      - is_required
+      - key
+      - title
+    ImportReport:
+      type: object
+      properties:
+        available_fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImportField'
+        columns:
+          type: array
+          items:
+            type: string
+        mapping:
+          type: object
+          additionalProperties:
+            type: string
+            nullable: true
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImportRow'
+        totals:
+          $ref: '#/components/schemas/ImportTotals'
+        applied:
+          type: boolean
+          description: Si se guardó o solo se revisó.
+      required:
+      - applied
+      - available_fields
+      - columns
+      - mapping
+      - rows
+      - totals
+    ImportRequestRequest:
+      type: object
+      properties:
+        file:
+          type: string
+          format: binary
+          description: Archivo .xlsx o .csv; la primera fila son los títulos.
+        mapping:
+          description: 'Qué columna trae cada campo, como {"name": "Descripción"}.
+            Sin ella, se reconocen por su título.'
+        confirm:
+          type: boolean
+          default: false
+          description: 'Sin confirmar solo se revisa: nada se guarda.'
+      required:
+      - file
+    ImportRow:
+      type: object
+      properties:
+        row:
+          type: integer
+          description: Número de fila en el archivo.
+        action:
+          $ref: '#/components/schemas/ActionEnum'
+        title:
+          type: string
+          description: Nombre del registro, para reconocer la fila.
+        message:
+          type: string
+      required:
+      - action
+      - message
+      - row
+      - title
+    ImportTotals:
+      type: object
+      properties:
+        created:
+          type: integer
+        updated:
+          type: integer
+        failed:
+          type: integer
+      required:
+      - created
+      - failed
+      - updated
     Invitation:
       type: object
       description: |-
@@ -3645,6 +4815,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Branch'
+    PaginatedBrandList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Brand'
     PaginatedBusinessList:
       type: object
       required:
@@ -3691,6 +4884,52 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Category'
+    PaginatedCreditAccountList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreditAccount'
+    PaginatedCreditList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Credit'
     PaginatedCustomerList:
       type: object
       required:
@@ -3956,6 +5195,26 @@ components:
           type: integer
           maximum: 32767
           minimum: -32768
+    PatchedBrandRequest:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
     PatchedBusinessRequest:
       type: object
       description: |-
@@ -4051,10 +5310,25 @@ components:
             maxLength: 0
         accepts_whatsapp:
           type: boolean
+        credit_enabled:
+          type: boolean
         credit_limit:
           type: string
           format: decimal
           pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+        credit_rate:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+          description: 'Tasa fija sobre el total de sus créditos: 0, o de 2 % a 30
+            %.'
+        is_vip:
+          type: boolean
+        discount_rate:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+          description: 'Descuento del cliente VIP: 0, o de 5 % a 50 %.'
         notes:
           type: string
           nullable: true
@@ -4159,6 +5433,10 @@ components:
           type: string
           nullable: true
         category:
+          type: string
+          format: uuid
+          nullable: true
+        brand:
           type: string
           format: uuid
           nullable: true
@@ -4473,6 +5751,14 @@ components:
           type: string
           readOnly: true
           nullable: true
+        brand:
+          type: string
+          format: uuid
+          nullable: true
+        brand_name:
+          type: string
+          readOnly: true
+          nullable: true
         product_type_id:
           type: integer
           maximum: 32767
@@ -4497,11 +5783,11 @@ components:
           items:
             $ref: '#/components/schemas/ProductVariant'
       required:
+      - brand_name
       - category_name
       - created_at
       - is_active
       - name
-      - unit_id
       - updated_at
     ProductRequest:
       type: object
@@ -4530,6 +5816,10 @@ components:
           type: string
           format: uuid
           nullable: true
+        brand:
+          type: string
+          format: uuid
+          nullable: true
         product_type_id:
           type: integer
           maximum: 32767
@@ -4555,7 +5845,29 @@ components:
             $ref: '#/components/schemas/ProductVariantRequest'
       required:
       - name
-      - unit_id
+    ProductSuggestion:
+      type: object
+      description: Lo que se propone al capturar un producto. Nada se aplica solo.
+      properties:
+        category:
+          type: string
+          format: uuid
+          nullable: true
+          description: Categoría sugerida por el nombre.
+        brand:
+          type: string
+          format: uuid
+          nullable: true
+          description: Marca que aparece en el nombre.
+        presentations:
+          type: array
+          items:
+            type: string
+          description: Palabras para armar el nombre de la presentación.
+      required:
+      - brand
+      - category
+      - presentations
     ProductVariant:
       type: object
       description: Variante dentro de su producto. Con `id` se cambia; sin él, se
@@ -4570,6 +5882,7 @@ components:
           maxLength: 100
         sku:
           type: string
+          nullable: true
           maxLength: 40
         price:
           type: string
@@ -4581,7 +5894,6 @@ components:
           pattern: ^-?\d{0,10}(?:\.\d{0,4})?$
       required:
       - price
-      - sku
     ProductVariantRequest:
       type: object
       description: Variante dentro de su producto. Con `id` se cambia; sin él, se
@@ -4596,7 +5908,7 @@ components:
           maxLength: 100
         sku:
           type: string
-          minLength: 1
+          nullable: true
           maxLength: 40
         price:
           type: string
@@ -4608,7 +5920,6 @@ components:
           pattern: ^-?\d{0,10}(?:\.\d{0,4})?$
       required:
       - price
-      - sku
     Property:
       type: object
       properties:
@@ -4865,6 +6176,60 @@ components:
           maxLength: 200
       required:
       - reason
+    SaleCreditTerms:
+      type: object
+      description: |-
+        Plazo de lo que se paga a crédito: pagos con su frecuencia, o una fecha límite.
+
+        La tasa es opcional: sin ella se aplica la del cliente.
+      properties:
+        term_type_id:
+          type: integer
+        number_of_payments:
+          type: integer
+          maximum: 60
+          minimum: 1
+          nullable: true
+        frequency_id:
+          type: integer
+          nullable: true
+        deadline:
+          type: string
+          format: date
+          nullable: true
+        rate:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+      required:
+      - term_type_id
+    SaleCreditTermsRequest:
+      type: object
+      description: |-
+        Plazo de lo que se paga a crédito: pagos con su frecuencia, o una fecha límite.
+
+        La tasa es opcional: sin ella se aplica la del cliente.
+      properties:
+        term_type_id:
+          type: integer
+        number_of_payments:
+          type: integer
+          maximum: 60
+          minimum: 1
+          nullable: true
+        frequency_id:
+          type: integer
+          nullable: true
+        deadline:
+          type: string
+          format: date
+          nullable: true
+        rate:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+      required:
+      - term_type_id
     SaleLine:
       type: object
       description: |-
@@ -5040,9 +6405,32 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SalePaymentRequest'
+        credit_terms:
+          allOf:
+          - $ref: '#/components/schemas/SaleCreditTermsRequest'
+          writeOnly: true
       required:
       - lines
       - payments
+    ScheduledPayment:
+      type: object
+      properties:
+        number:
+          type: integer
+          readOnly: true
+        due_date:
+          type: string
+          format: date
+          readOnly: true
+        amount:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          readOnly: true
+      required:
+      - amount
+      - due_date
+      - number
     SessionBusiness:
       type: object
       properties:
@@ -5129,10 +6517,16 @@ components:
         session_id:
           type: string
           format: uuid
+        businesses:
+          type: array
+          items:
+            $ref: '#/components/schemas/NamedReference'
+          description: Todos los negocios a los que la persona puede entrar.
       required:
       - all_branches
       - branches
       - business
+      - businesses
       - device
       - is_owner
       - permissions
@@ -5191,6 +6585,16 @@ components:
       - content_type
       - size
       - url
+    SwitchBusinessRequest:
+      type: object
+      description: 'A qué negocio pasa la sesión: uno al que ya pertenece o uno que
+        registra.'
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+        business:
+          $ref: '#/components/schemas/BusinessRegistrationRequest'
     Tax:
       type: object
       description: |-

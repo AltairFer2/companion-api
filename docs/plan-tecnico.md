@@ -19,6 +19,7 @@ Verificadas el 2026-12-13 contra PyPI y fijadas con versión exacta en `pyprojec
 | cryptography | 51 | AES-256-GCM y HKDF del cifrado en dos capas |
 | pyjwt (crypto) | 2.15 | Verifica el ID token de Firebase y firma el token de Mitsu |
 | argon2-cffi | 25.1 | Hash del PIN de los cajeros |
+| openpyxl + defusedxml | 3.1 / 0.7 | Leer los archivos de Excel que se importan desde otros sistemas (Aronium, Eleventa, SICAR); defusedxml protege contra XML malicioso dentro del archivo |
 | pytest, pytest-django, factory-boy | 9.2 / 4.14 / 3.3 | Pruebas |
 | ruff, mypy, django-stubs, djangorestframework-stubs | 0.17 / 2.4 / 5.2 / 3.16 | Lint, formato y tipos estrictos |
 | pre-commit | 4.7 | Lint y tipos antes de cada commit |

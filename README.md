@@ -1,6 +1,12 @@
 # companion-api
 
-API de COMPANION Mitsu: sistema de inventarios y punto de venta multi-tenant que opera sin internet. Python, Django y Django REST Framework sobre PostgreSQL. Aquí viven la API, los permisos, la auditoría, el cifrado, la sincronización con PowerSync, el módulo de tickets por WhatsApp, el entorno local con Docker, las migraciones de la base en `migraciones/` y la documentación en `docs/`.
+## Sincronización al recibir cada prompt
+
+**Google Drive:** por instrucción del propietario del 13-dic-2026, no subir, actualizar ni sincronizar archivos en Drive sin su permiso explícito para la operación concreta. Esta condición incluye el README y prevalece sobre cualquier sincronización automática indicada anteriormente. La descarga de cambios desde Git no autoriza publicaciones en Drive.
+
+Por instrucción del propietario del 13-dic-2026, antes de atender cada nuevo prompt se debe comprobar la rama, el remoto y el estado de Git, y descargar los cambios del remoto configurado con `git fetch`. Si hay cambios remotos pendientes, integrarlos con `git pull --ff-only` únicamente cuando el árbol de trabajo esté limpio y la rama permita avance directo. Si hay cambios locales, divergencia, conflictos o falta de acceso, conservar el trabajo, informar del impedimento y no forzar la integración. Después, releer el README vigente. Esta regla no autoriza commits, push, stash automático, cambios de rama, despliegues ni reinicios de servicios.
+
+API de COMPANION Mitsu: sistema de inventarios y punto de venta multi-tenant que opera sin internet. Python, Django y Django REST Framework sobre PostgreSQL. Aquí viven la API, los permisos, la auditoría, el cifrado, la sincronización con PowerSync, el módulo de tickets por WhatsApp, las migraciones de la base en `migraciones/` y la documentación en `docs/`. Por decisión del propietario del 2026-12-13, el entorno local usa temporalmente **PostgreSQL portátil, sin Docker**.
 
 Este README es el **tablero del repositorio**: fases, subfases y su estado. El objetivo es el **sistema completo y funcional**, no un esqueleto. Se construye por fases: primero los cimientos y un módulo de referencia, después todos los demás.
 
@@ -17,6 +23,32 @@ make run                       # API en http://localhost:8000/api/v1/
 ```
 
 `make check` corre lint, tipos y pruebas. `make openapi` regenera el contrato en `docs/openapi.yaml`. El plan técnico está en [docs/plan-tecnico.md](docs/plan-tecnico.md).
+
+## Entorno local en este equipo (PostgreSQL portátil, sin Docker)
+
+Puesto en marcha el 2026-12-18, con el proyecto Django y las migraciones 0001 a 0006.
+
+- **Base:** PostgreSQL **19.0 portátil** en `%LOCALAPPDATA%\COMPANION\PostgreSQL\19.0`, sin servicio de Windows ni Docker. Escucha solo en `127.0.0.1:5434`, autentica con SCRAM y usa UTF-8 y UTC-6. El tablero pide PostgreSQL 18; esta instancia es 19.0 y las 308 pruebas pasan con ella. No arranca sola con Windows: se controla desde la raíz del repositorio con `scripts\postgresql_portatil.ps1 -Accion iniciar` (también `estado`, `detener` y `consola`).
+- **Usuarios:** los mismos que en Docker y en el CI. `companion_supervisor` (superusuario, para `dbsetup`, `dbmigrate` y pytest), y `companion_escritura` y `companion_lectura`, que creó `dbsetup`. Los usuarios `*_dev` de la preparación inicial siguen en la instancia, pero el proyecto ya no los usa.
+- **Migraciones:** 0001 a 0006 aplicadas y permisos cargados.
+- **`.env.dev`:** con las variables `COMPANION_*`, los secretos generados en el equipo y el emulador de Firebase (`demo-companion`, `127.0.0.1:9099`). La configuración anterior quedó en `.env.dev.anterior`. **La llave maestra de `.env.dev` está respaldada en el disco USB externo, en `E:\Respaldos\COMPANION\llave-maestra-companion-dev.txt`:** sin ella, los datos cifrados no se recuperan.
+- **Puerto 8010, no 8000:** en este equipo, MITSU de producción ya escucha en `127.0.0.1:8000`. En Windows un segundo `runserver` puede registrarse en el mismo puerto y quedarse con peticiones de MITSU, así que **COMPANION nunca debe arrancarse en el 8000**. La app apunta a `http://localhost:8010` en su `.env.dev`.
+- **Python 3.14** en `.venv` (con `uv sync`). Windows usa la página de códigos 936: con `PYTHONUTF8=1` las salidas con acentos se leen bien y pasan las 308 pruebas; sin esa variable falla una prueba de `tests/test_guard.py` por la codificación.
+- **Sin `make`:** cada receta del `Makefile` se corre a mano. Desde la raíz, en PowerShell:
+
+```powershell
+.\scripts\postgresql_portatil.ps1 -Accion iniciar
+$env:PYTHONUTF8 = '1'
+uv run --env-file .env.dev python manage.py dbmigrate          # solo si llegan migraciones nuevas
+uv run --env-file .env.dev python manage.py sync_permissions   # igual
+uv run --env-file .env.dev python manage.py prepare_catalogs   # categorías y marcas sugeridas a negocios ya registrados
+uv run --env-file .env.dev python manage.py runserver 127.0.0.1:8010
+uv run --env-file .env.dev pytest                              # pruebas
+```
+
+- **Pendiente:** `scripts\activar_entorno.ps1` todavía carga solo las variables `PG*` de la preparación inicial. Redis no hace falta en `dev` (`COMPANION_TAREAS_EN_LINEA=si`). PowerSync sigue pendiente.
+
+Procedimiento y comprobaciones: [docs/entorno-local.md](docs/entorno-local.md). Docker queda fuera de uso por ahora; su planificación posterior no autoriza volver a iniciarlo.
 
 ## Para cualquier IA que trabaje aquí: leer primero
 
@@ -133,7 +165,7 @@ Módulos de código: `iam`, `org`, `subscriptions`, `catalog`, `inventory`, `pur
 
 | Recurso | dev | test |
 |---------|-----|------|
-| Base de operación | `companion_pos_dev`, **local** con Docker | `companion_pos_test`, **en la nube**. Se define cuando exista |
+| Base de operación | `companion_pos_dev`, **PostgreSQL 19.0 portátil local**, sin Docker por ahora | `companion_pos_test`, **en la nube**. Se define cuando exista |
 | Servicio y almacenamiento de PowerSync | Instancia local | Se define junto con la base en la nube |
 | Firebase Auth | Emulador local | El proyecto de Firebase que el propietario ya usa en otro de sus proyectos (companero-rol) |
 | Llave maestra de cifrado | La suya | La suya, distinta |
@@ -322,7 +354,7 @@ A partir de aquí, cada módulo agrega sus tablas a las reglas de sincronizació
 - [ ] **10.2 Atributos y variantes.** Atributos (color, talla), sus valores y las variantes que resultan.
 - [ ] **10.3 Recetas y paquetes.** Insumos de un producto.
 - [ ] **10.4 Listas de precios.** Por sucursal y por cantidad mínima, con vigencia. La venta toma el precio que corresponde.
-- [ ] **10.5 Carga masiva.** Importar productos desde un archivo, con validación fila por fila.
+- [x] **10.5 Carga masiva.** Importar productos desde un archivo, con validación fila por fila. Hecho el 2026-12-18 con `POST /products/import/` y `POST /customers/import/` (`.xlsx` o `.csv`, columnas reconocidas por su título como las exportan Aronium, Eleventa y SICAR, vista previa sin guardar y actualización sin duplicar). **Sin comprobar** con un archivo real exportado de esos sistemas.
 - [ ] **10.6 Sincronización, permisos y pruebas.**
 
 **Criterio de cierre:** una prueba vende una variante con atributos leyendo su código de barras y aplica el precio de mayoreo de su lista.
@@ -509,6 +541,10 @@ Resueltas el 2026-12-13: los puntos P1 a P9 de la base; ventas y clientes sí se
 
 Una línea por sesión de trabajo: fecha, fase y qué cambió.
 
+- 2026-12-13 · Flujo de trabajo · Registrada la sincronización segura con el remoto al recibir cada prompt; `fetch` completado, sin commits remotos pendientes ni divergencia. Conservados los cambios locales de preparación del entorno; sin commit ni push.
+
+- 2026-12-13 · Preparación del entorno · Instalados uv y 90 paquetes Python en `.venv`; PostgreSQL 19.0 portátil verificado en loopback:5434 con `companion_pos_dev` vacía y tres usuarios. Agregados controles locales y documentación. Por instrucción del propietario se evita Docker; no se implementó el modelo ni se cerraron fases. Sin cambios en MITSU ni publicación en Git.
+
 - 2026-12-13 · Preparación · Se creó este tablero con 9 fases y sus subfases.
 - 2026-12-13 · Fase 1 · Primer borrador de `docs/convenciones-bd.md` y `docs/erd.md`: 67 tablas en tres esquemas propuestos, con nombres en inglés.
 - 2026-12-13 · Fases 1 y 2 · El propietario dictó las reglas de la base (todo en español, esquema `cat`, llaves `_pk` y `_fk` con restricción nombrada, normalización, cuatro campos de auditoría, bitácora con dirección IP, tres usuarios de base de datos, nunca borrar, sin índices). Se rehicieron los dos documentos: 112 tablas en cuatro esquemas. Se agregó la venta y clientes, y el tablero pasó a 10 fases. Los commits usan el formato `ADD:`, `MOD:`, `FIX:`, `UPD:`, `DOC:`. Se inició el repositorio local con su primer commit.
@@ -516,3 +552,8 @@ Una línea por sesión de trabajo: fecha, fase y qué cambió.
 - 2026-12-13 · Fases 1 a 6 · El propietario ordenó empezar las fases para una demo. Se construyó el proyecto Django (entornos, guarda contra mezclas, ruta única), las migraciones 0001 a 0004 en SQL con sus reversas, la capa `common` (auditoría y bitácora por disparadores, aislamiento por negocio con Row-Level Security, cifrado en dos capas con rotación, permisos, eventos, idempotencia, servicio y viewset genéricos), y los módulos `org`, `iam`, `audit` y `catalog`. 188 pruebas en verde con ruff y mypy estricto limpios. Se trabajó contra un PostgreSQL 18 local porque Docker no arranca en el equipo: quedan pendientes el Docker Compose probado y PowerSync. Diferencias con `docs/erd.md` anotadas en ese documento.
 - 2026-12-13 · Fase 7 · Migración 0005 con clientes, formas de pago y la venta (partidas, desglose de impuestos y pagos). Módulos `customers` (teléfono y correo cifrados, búsqueda por teléfono exacto con huella, consentimiento de WhatsApp con fecha) y `sales` (precios tomados del catálogo y nunca del cliente, folio por serie del dispositivo, cambio solo de efectivo, cancelación con motivo, evento `venta.completada` en la misma transacción). Vender exige una sesión ligada a un dispositivo enrolado. 243 pruebas en verde, ruff y mypy limpios, contrato OpenAPI regenerado.
 - 2026-12-13 · Fase 5 · El propietario pidió que ningún token de sesión viva en el almacenamiento local del navegador. Sesión por cookie `HttpOnly` para la app web (ADR 0003), con protección contra peticiones de otro sitio. Migración 0006: temas, tipos de archivo, `sis_archivo`, perfil de la persona (foto, icono, portada, tema oscuro por omisión) y logotipo, teléfono y dirección del negocio. Subida de imágenes validada por contenido y entrega pública por ruta no adivinable. Se corrigió el límite de intentos, que fallaba con peticiones autenticadas fuera de las pruebas. 308 pruebas en verde, ruff y mypy limpios, contrato OpenAPI regenerado.
+- 2026-12-18 · Entorno local · Se bajaron del remoto el proyecto Django y las migraciones 0001 a 0006, y se puso en marcha la API en este equipo: `.env.dev` con las variables `COMPANION_*`, usuarios con los nombres del CI, Python 3.14, migraciones aplicadas y 308 pruebas en verde con `PYTHONUTF8=1`. La API se movió al puerto 8010 porque MITSU de producción ocupa el 8000. Se instaló el JDK 21 de Temurin para el emulador de Firebase. Inicio de sesión comprobado de punta a punta con el emulador. Sin commit ni push.
+- 2026-12-18 · Clientes, crédito y catálogo · Por pedido del propietario: crédito a clientes (migración 0008: `credito_activo`, `limite_credito` y `tasa_credito` en el cliente, créditos con plazo en pagos o fecha límite, abonos y ticket con saldo, módulo `finance`), la tasa de 2 % a 30 % es **de cada cliente** y no del negocio, cliente VIP con descuento de 5 % a 50 % (migración 0009) que la venta aplica a las partidas sin descuento propio, consumo del cliente de contado y a crédito (`GET /sales/customer-summary/`), cambio y alta de negocios desde la sesión (`POST /auth/switch/`), categorías sugeridas por giro y el comando `prepare_catalogs` para negocios ya registrados. 358 pruebas en verde, ruff y mypy limpios, contrato OpenAPI regenerado. Sin commit ni push.
+- 2026-12-18 · Catálogo y crédito · Por pedido del propietario: marcas por negocio (migración 0010: `ope_marca` y `id_marca_fk` en el producto), marcas sugeridas por giro (24 de papelería), palabras clave en las categorías sugeridas y presentaciones sugeridas por categoría; `GET /products/suggest/?name=` propone la categoría, la marca y las presentaciones a partir del nombre (sin acentos ni plurales); `GET /credit-accounts/` lista a los clientes con crédito activo, con su saldo, sus créditos vigentes y lo disponible, aunque no deban nada. 371 pruebas en verde, ruff y mypy limpios, contrato OpenAPI regenerado. Sin commit ni push.
+- 2026-12-18 · Fase 10.5 · Por pedido del propietario (etapa 3, traer datos de otros sistemas): importación genérica desde Excel (`.xlsx`) o CSV en `common/imports.py` y la acción `POST /<recurso>/import/` del viewset genérico, publicada solo por los recursos que declaran su `Importer`. Productos (nombre, SKU o código de barras, categoría, marca, costo, precio, descripción; crea las categorías y marcas que falten) y clientes (nombre, teléfono, correo, límite de crédito, notas). Reconoce las columnas por su título, sin acentos ni mayúsculas, y acepta una asignación elegida; sin `confirm` solo revisa y deshace todo; cada fila pasa por el mismo serializador y servicio que el formulario, con sus permisos; las que ya existen (mismo SKU o teléfono, o mismo nombre) se actualizan. Límites: 5 MB y 5000 filas. Dependencias nuevas: `openpyxl` 3.1.5 y `defusedxml` 0.7.1 (y `types-openpyxl` para mypy). 404 pruebas en verde, ruff y mypy limpios, contrato OpenAPI regenerado. Sin commit ni push.
+- 2026-12-18 · Catálogo · Reporte del propietario: las presentaciones no se guardaban. Un producto simple descartaba el nombre de su variante y no admitía más de una. Ahora el tipo simple o con variantes se deduce de las presentaciones (con nombre o con varias, es con variantes); el servicio y la receta se respetan. 405 pruebas en verde. Sin commit ni push.
