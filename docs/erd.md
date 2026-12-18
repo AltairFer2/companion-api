@@ -93,7 +93,7 @@ Llave primaria `smallint` con valores fijos. Cada tabla tiene `clave` (texto cor
 | Tabla | Valores iniciales | Campos adicionales | Fase |
 |-------|-------------------|--------------------|-----------|
 | `cat_estatus` | activo, inactivo | | 3 |
-| `cat_tipo_negocio` | papelería, ferretería, abarrotes, restaurante, otro | | 4 |
+| `cat_tipo_negocio` | papelería, ferretería, abarrotes, restaurante, otro | `palabras_servicio` (para reconocer un servicio por su nombre, en la 0011) | 4 |
 | `cat_moneda` | MXN | `simbolo`, `decimales` | 4 |
 | `cat_zona_horaria` | Las de México | | 4 |
 | `cat_plataforma` | android, windows, web | | 5 |
