@@ -29,6 +29,15 @@ from common.services import BaseService
 
 INCLUDE_INACTIVE_PARAM = "include_inactive"
 
+# Recursos que la app puede cambiar sin conexión, por el nombre de su tabla. Con
+# ese nombre los guarda la app en su base local y los sube a `/sync/upload/`.
+_SYNCABLE: dict[str, type[ResourceViewSet[Any]]] = {}
+
+
+def syncable_viewset(table: str) -> type[ResourceViewSet[Any]] | None:
+    """El viewset que aplica los cambios sin conexión de `table`, si los acepta."""
+    return _SYNCABLE.get(table)
+
 
 class ResourceViewSet[ModelT: BaseModel](viewsets.ModelViewSet[ModelT]):
     """CRUD con permisos por acción, paginación, filtros e idempotencia.
@@ -50,6 +59,14 @@ class ResourceViewSet[ModelT: BaseModel](viewsets.ModelViewSet[ModelT]):
     throttle_scope: str | None = None
     # Nombres de los campos del serializador para los mensajes de error de la importación.
     import_labels: dict[str, str] = {}
+    # La app puede cambiarlo sin conexión: sus cambios llegan por `/sync/upload/`
+    # y pasan por este mismo viewset, con sus permisos, validaciones y servicio.
+    syncable: bool = False
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        if cls.syncable:
+            _SYNCABLE[cls.queryset.model._meta.db_table] = cls  # type: ignore[union-attr]
 
     @classmethod
     def get_extra_actions(cls) -> list[Any]:

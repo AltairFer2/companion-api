@@ -23,6 +23,7 @@ class CategoryViewSet(ResourceViewSet[Category]):
     service_class = services.CategoryService
     permission_module = MODULE_KEY
     permission_resource = "categoria"
+    syncable = True
     filterset_fields = ("parent",)
     search_fields = ("name",)
     ordering_fields = ("name", "sort_order")
@@ -34,6 +35,7 @@ class BrandViewSet(ResourceViewSet[Brand]):
     service_class = services.BrandService
     permission_module = MODULE_KEY
     permission_resource = "marca"
+    syncable = True
     search_fields = ("name",)
     ordering_fields = ("name",)
 
@@ -44,6 +46,7 @@ class TaxViewSet(ResourceViewSet[Tax]):
     service_class = services.TaxService
     permission_module = MODULE_KEY
     permission_resource = "impuesto"
+    syncable = True
     filterset_fields = ("tax_type_id", "is_default")
     search_fields = ("name",)
     ordering_fields = ("name", "rate")
@@ -62,6 +65,7 @@ class ProductViewSet(ResourceViewSet[Product]):
     ordering_fields = ("name", "created_at")
     permission_actions = {"suggest": VIEW}
     importer = services.PRODUCT_IMPORTER
+    syncable = True
 
     @extend_schema(
         parameters=[
@@ -94,6 +98,7 @@ class VariantViewSet(ResourceViewSet[Variant]):
     permission_module = MODULE_KEY
     permission_resource = "producto"
     http_method_names = ("get", "put", "patch", "head", "options")
+    syncable = True
     filterset_fields = ("product", "sku")
     search_fields = ("sku", "name", "product__name")
     ordering_fields = ("sku", "price")

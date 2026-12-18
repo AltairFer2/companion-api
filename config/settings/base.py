@@ -103,28 +103,38 @@ USE_I18N = True
 
 # --- Cifrado y tokens --------------------------------------------------------
 
-MASTER_KEY_BYTES = 32
+KEY_BYTES = 32
 
 
-def _read_master_key() -> bytes:
-    """La llave maestra son 32 bytes en base64. Sin ella la API no arranca."""
-    raw = env.read("COMPANION_LLAVE_MAESTRA")
+def _read_key(name: str) -> bytes:
+    """Una llave de 32 bytes en base64. Sin ella la API no arranca."""
+    raw = env.read(name)
     try:
         key = base64.b64decode(raw, validate=True)
     except binascii.Error as error:
-        raise ImproperlyConfigured("COMPANION_LLAVE_MAESTRA debe venir en base64.") from error
-    if len(key) != MASTER_KEY_BYTES:
-        raise ImproperlyConfigured(
-            f"COMPANION_LLAVE_MAESTRA debe medir {MASTER_KEY_BYTES} bytes antes de codificarse."
-        )
+        raise ImproperlyConfigured(f"{name} debe venir en base64.") from error
+    if len(key) != KEY_BYTES:
+        raise ImproperlyConfigured(f"{name} debe medir {KEY_BYTES} bytes antes de codificarse.")
     return key
 
 
-MASTER_KEY = _read_master_key()
+MASTER_KEY = _read_key("COMPANION_LLAVE_MAESTRA")
 
 TOKEN_SIGNING_KEY = env.read("COMPANION_SECRETO_TOKENS")
 ACCESS_TOKEN_MINUTES = env.read_int("COMPANION_MINUTOS_TOKEN_ACCESO", 15)
 REFRESH_TOKEN_DAYS = env.read_int("COMPANION_DIAS_TOKEN_RENOVACION", 30)
+
+# --- Sincronización con PowerSync --------------------------------------------
+
+# Llave privada Ed25519 con la que la API firma el token de PowerSync. Su parte
+# pública se publica en `/sync/jwks/`, de donde PowerSync la toma.
+SYNC_SIGNING_KEY = _read_key("COMPANION_LLAVE_SINCRONIZACION")
+# Dirección del servicio de PowerSync: la app se conecta ahí y el token la lleva
+# como audiencia.
+POWERSYNC_URL = env.read("COMPANION_POWERSYNC_URL", "http://localhost:8080")
+# PowerSync recomienda una hora o menos; el SDK pide otro antes de que venza.
+SYNC_TOKEN_MINUTES = env.read_int("COMPANION_MINUTOS_TOKEN_SINCRONIZACION", 15)
+SYNC_MAX_OPERATIONS = env.read_int("COMPANION_OPERACIONES_POR_SUBIDA", 100)
 
 # --- Sesión de la app en el navegador ----------------------------------------
 

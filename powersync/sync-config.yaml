@@ -1,0 +1,77 @@
+# Qué baja de PostgreSQL a cada dispositivo, con Sync Streams de PowerSync.
+#
+# Cada fila que baja necesita una columna `id` de texto: es la llave primaria.
+# Lo que se filtra sale del token que firma la API (`/sync/token/`): el negocio
+# (`tenant_id`) y las sucursales de la persona (`branch_ids`). Nada sale de lo
+# que envíe la app. Solo baja lo activo: lo que se inactiva desaparece del
+# dispositivo.
+#
+# Solo pueden bajar las tablas de la publicación `powersync`, que nunca guardan
+# datos sensibles (ver migraciones/0012_sincronizacion.sql). Los teléfonos y
+# correos de los clientes no bajan: se piden a la API con conexión.
+config:
+  edition: 3
+
+streams:
+  # Catálogos globales: iguales para todos los negocios.
+  catalogos:
+    auto_subscribe: true
+    queries:
+      - SELECT CAST(id_accion_pk AS TEXT) AS id, * FROM "cat"."cat_accion" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_categoria_sugerida_pk AS TEXT) AS id, * FROM "cat"."cat_categoria_sugerida" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_estado_credito_pk AS TEXT) AS id, * FROM "cat"."cat_estado_credito" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_estado_evento_pk AS TEXT) AS id, * FROM "cat"."cat_estado_evento" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_estado_rotacion_pk AS TEXT) AS id, * FROM "cat"."cat_estado_rotacion" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_estado_venta_pk AS TEXT) AS id, * FROM "cat"."cat_estado_venta" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_estatus_pk AS TEXT) AS id, * FROM "cat"."cat_estatus"
+      - SELECT CAST(id_frecuencia_pago_pk AS TEXT) AS id, * FROM "cat"."cat_frecuencia_pago" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_marca_sugerida_pk AS TEXT) AS id, * FROM "cat"."cat_marca_sugerida" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_metodo_autenticacion_pk AS TEXT) AS id, * FROM "cat"."cat_metodo_autenticacion" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_modulo_pk AS TEXT) AS id, * FROM "cat"."cat_modulo" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_momento_bitacora_pk AS TEXT) AS id, * FROM "cat"."cat_momento_bitacora" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_moneda_pk AS TEXT) AS id, * FROM "cat"."cat_moneda" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_operacion_bitacora_pk AS TEXT) AS id, * FROM "cat"."cat_operacion_bitacora" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_origen_operacion_pk AS TEXT) AS id, * FROM "cat"."cat_origen_operacion" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_plataforma_pk AS TEXT) AS id, * FROM "cat"."cat_plataforma" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_presentacion_sugerida_pk AS TEXT) AS id, * FROM "cat"."cat_presentacion_sugerida" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_proveedor_identidad_pk AS TEXT) AS id, * FROM "cat"."cat_proveedor_identidad" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_resultado_operacion_pk AS TEXT) AS id, * FROM "cat"."cat_resultado_operacion" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_tema_pk AS TEXT) AS id, * FROM "cat"."cat_tema" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_tipo_archivo_pk AS TEXT) AS id, * FROM "cat"."cat_tipo_archivo" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_tipo_dato_pk AS TEXT) AS id, * FROM "cat"."cat_tipo_dato" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_tipo_evento_pk AS TEXT) AS id, * FROM "cat"."cat_tipo_evento" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_tipo_impuesto_pk AS TEXT) AS id, * FROM "cat"."cat_tipo_impuesto" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_tipo_metodo_pago_pk AS TEXT) AS id, * FROM "cat"."cat_tipo_metodo_pago" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_tipo_negocio_pk AS TEXT) AS id, * FROM "cat"."cat_tipo_negocio" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_tipo_plazo_credito_pk AS TEXT) AS id, * FROM "cat"."cat_tipo_plazo_credito" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_tipo_producto_pk AS TEXT) AS id, * FROM "cat"."cat_tipo_producto" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_unidad_medida_pk AS TEXT) AS id, * FROM "cat"."cat_unidad_medida" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_zona_horaria_pk AS TEXT) AS id, * FROM "cat"."cat_zona_horaria" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_propiedad_pk AS TEXT) AS id, * FROM "sis"."sis_propiedad" WHERE id_estatus_fk = 1
+
+  # El negocio de la sesión: sus datos, sus sucursales y su catálogo de venta.
+  negocio:
+    auto_subscribe: true
+    queries:
+      - SELECT CAST(id_negocio_pk AS TEXT) AS id, * FROM "sis"."sis_negocio" WHERE id_negocio_pk = auth.parameter('tenant_id') AND id_estatus_fk = 1
+      - SELECT CAST(id_sucursal_pk AS TEXT) AS id, * FROM "sis"."sis_sucursal" WHERE id_negocio_fk = auth.parameter('tenant_id') AND id_estatus_fk = 1
+      - SELECT CAST(id_propiedad_negocio_pk AS TEXT) AS id, * FROM "sis"."sis_propiedad_negocio" WHERE id_negocio_fk = auth.parameter('tenant_id') AND id_estatus_fk = 1
+      - SELECT CAST(id_categoria_pk AS TEXT) AS id, * FROM "ope"."ope_categoria" WHERE id_negocio_fk = auth.parameter('tenant_id') AND id_estatus_fk = 1
+      - SELECT CAST(id_cliente_pk AS TEXT) AS id, * FROM "ope"."ope_cliente" WHERE id_negocio_fk = auth.parameter('tenant_id') AND id_estatus_fk = 1
+      - SELECT CAST(id_impuesto_pk AS TEXT) AS id, * FROM "ope"."ope_impuesto" WHERE id_negocio_fk = auth.parameter('tenant_id') AND id_estatus_fk = 1
+      - SELECT CAST(id_marca_pk AS TEXT) AS id, * FROM "ope"."ope_marca" WHERE id_negocio_fk = auth.parameter('tenant_id') AND id_estatus_fk = 1
+      - SELECT CAST(id_metodo_pago_pk AS TEXT) AS id, * FROM "ope"."ope_metodo_pago" WHERE id_negocio_fk = auth.parameter('tenant_id') AND id_estatus_fk = 1
+      - SELECT CAST(id_producto_pk AS TEXT) AS id, * FROM "ope"."ope_producto" WHERE id_negocio_fk = auth.parameter('tenant_id') AND id_estatus_fk = 1
+      - SELECT CAST(id_producto_impuesto_pk AS TEXT) AS id, * FROM "ope"."ope_producto_impuesto" WHERE id_negocio_fk = auth.parameter('tenant_id') AND id_estatus_fk = 1
+      - SELECT CAST(id_variante_pk AS TEXT) AS id, * FROM "ope"."ope_variante" WHERE id_negocio_fk = auth.parameter('tenant_id') AND id_estatus_fk = 1
+
+  # Las ventas de las sucursales de la persona, con sus partidas y sus pagos.
+  # Bajan todas: Sync Streams reparte por igualdad de parámetros y no admite
+  # "desde tal fecha". Acotarlas por día queda pendiente (ver el ADR 0004).
+  ventas:
+    auto_subscribe: true
+    queries:
+      - SELECT CAST(id_venta_pk AS TEXT) AS id, * FROM "ope"."ope_venta" WHERE id_negocio_fk = auth.parameter('tenant_id') AND id_sucursal_fk IN auth.parameter('branch_ids') AND id_estatus_fk = 1
+      - SELECT CAST(id_venta_partida_pk AS TEXT) AS id, * FROM "ope"."ope_venta_partida" WHERE id_negocio_fk = auth.parameter('tenant_id') AND id_sucursal_fk IN auth.parameter('branch_ids') AND id_estatus_fk = 1
+      - SELECT CAST(id_venta_partida_impuesto_pk AS TEXT) AS id, * FROM "ope"."ope_venta_partida_impuesto" WHERE id_negocio_fk = auth.parameter('tenant_id') AND id_sucursal_fk IN auth.parameter('branch_ids') AND id_estatus_fk = 1
+      - SELECT CAST(id_venta_pago_pk AS TEXT) AS id, * FROM "ope"."ope_venta_pago" WHERE id_negocio_fk = auth.parameter('tenant_id') AND id_sucursal_fk IN auth.parameter('branch_ids') AND id_estatus_fk = 1

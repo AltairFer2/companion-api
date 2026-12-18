@@ -3092,6 +3092,60 @@ paths:
               schema:
                 $ref: '#/components/schemas/CustomerConsumption'
           description: ''
+  /api/v1/sync/jwks/:
+    get:
+      operationId: sync_jwks_retrieve
+      description: Llave pública con que PowerSync valida el token.
+      tags:
+      - sync
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/sync/token/:
+    post:
+      operationId: sync_token_create
+      description: Token corto para conectarse a PowerSync. La app pide otro antes
+        de que venza.
+      tags:
+      - sync
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncToken'
+          description: ''
+  /api/v1/sync/upload/:
+    post:
+      operationId: sync_upload_create
+      description: Aplica los cambios hechos sin conexión, en orden, y dice qué pasó
+        con cada uno.
+      tags:
+      - sync
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UploadRequestRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadResponse'
+          description: ''
   /api/v1/taxes/:
     get:
       operationId: taxes_list
@@ -3453,16 +3507,6 @@ paths:
           description: ''
 components:
   schemas:
-    ActionEnum:
-      enum:
-      - created
-      - updated
-      - failed
-      type: string
-      description: |-
-        * `created` - created
-        * `updated` - updated
-        * `failed` - failed
     Branch:
       type: object
       description: |-
@@ -4553,7 +4597,7 @@ components:
           type: integer
           description: Número de fila en el archivo.
         action:
-          $ref: '#/components/schemas/ActionEnum'
+          $ref: '#/components/schemas/ImportRowActionEnum'
         title:
           type: string
           description: Nombre del registro, para reconocer la fila.
@@ -4570,6 +4614,16 @@ components:
       - row
       - title
       - values
+    ImportRowActionEnum:
+      enum:
+      - created
+      - updated
+      - failed
+      type: string
+      description: |-
+        * `created` - created
+        * `updated` - updated
+        * `failed` - failed
     ImportTotals:
       type: object
       properties:
@@ -6633,6 +6687,14 @@ components:
       - name
       - photo_url
       - theme_id
+    StatusEnum:
+      enum:
+      - accepted
+      - rejected
+      type: string
+      description: |-
+        * `accepted` - accepted
+        * `rejected` - rejected
     StoredFile:
       type: object
       description: Una imagen ya guardada. `url` es lo que se asigna al producto,
@@ -6665,6 +6727,20 @@ components:
           format: uuid
         business:
           $ref: '#/components/schemas/BusinessRegistrationRequest'
+    SyncToken:
+      type: object
+      properties:
+        token:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        endpoint:
+          type: string
+      required:
+      - endpoint
+      - expires_at
+      - token
     Tax:
       type: object
       description: |-
@@ -6746,6 +6822,87 @@ components:
       - name
       - rate
       - tax_type_id
+    UploadOperationActionEnum:
+      enum:
+      - create
+      - update
+      - deactivate
+      type: string
+      description: |-
+        * `create` - create
+        * `update` - update
+        * `deactivate` - deactivate
+    UploadOperationRequest:
+      type: object
+      description: |-
+        Un cambio hecho sin conexión. `payload` lleva los mismos campos que la API
+        recibe para ese recurso; al editar, también la `version` que la app conoce.
+      properties:
+        key:
+          type: string
+          minLength: 1
+          maxLength: 100
+        table:
+          type: string
+          minLength: 1
+          maxLength: 63
+        action:
+          $ref: '#/components/schemas/UploadOperationActionEnum'
+        id:
+          type: string
+          format: uuid
+        payload:
+          type: object
+          additionalProperties: {}
+      required:
+      - action
+      - id
+      - key
+      - table
+    UploadRequestRequest:
+      type: object
+      properties:
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/UploadOperationRequest'
+          maxItems: 100
+          minItems: 1
+      required:
+      - operations
+    UploadResponse:
+      type: object
+      properties:
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/UploadResult'
+      required:
+      - results
+    UploadResult:
+      type: object
+      description: |-
+        Qué pasó con un cambio. Si se rechazó, `error` trae el motivo con la forma
+        de error de la API y, si otra persona lo cambió antes, `current` dice cómo
+        quedó guardado.
+      properties:
+        key:
+          type: string
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/StatusEnum'
+        error:
+          type: object
+          additionalProperties: {}
+        current:
+          type: object
+          additionalProperties: {}
+      required:
+      - id
+      - key
+      - status
     Variant:
       type: object
       description: Variante con los datos de su producto, para buscar qué vender.

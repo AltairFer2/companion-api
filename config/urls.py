@@ -18,6 +18,7 @@ from modules.iam import viewsets as iam
 from modules.org import images as org_images
 from modules.org import viewsets as org
 from modules.sales import viewsets as sales
+from modules.sync import viewsets as sync
 
 # (prefijo de la ruta, viewset, nombre base)
 VIEWSETS: tuple[tuple[str, type[ViewSetMixin], str], ...] = (
@@ -49,6 +50,8 @@ VIEWSETS: tuple[tuple[str, type[ViewSetMixin], str], ...] = (
     # Finanzas
     ("credit-accounts", finance.CreditAccountViewSet, "credit-account"),
     ("credits", finance.CreditViewSet, "credit"),
+    # Sincronización sin conexión
+    ("sync", sync.SyncViewSet, "sync"),
 )
 
 router = DefaultRouter()

@@ -28,6 +28,7 @@ class PaymentMethodViewSet(ResourceViewSet[PaymentMethod]):
     service_class = services.PaymentMethodService
     permission_module = MODULE_KEY
     permission_resource = "metodo_pago"
+    syncable = True
     filterset_fields = ("payment_type_id",)
     search_fields = ("name",)
 
@@ -50,6 +51,7 @@ class SaleViewSet(ResourceViewSet[Sale]):
     permission_actions = {"cancel": CANCEL, "customer_summary": VIEW}
     http_method_names = ("get", "post", "head", "options")
     supports_inactivation = False
+    syncable = True
     filterset_fields = ("state_id", "branch_id", "device_id", "customer_id", "seller_id")
     search_fields = ("folio",)
     ordering_fields = ("occurred_at", "total")
