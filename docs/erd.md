@@ -81,7 +81,8 @@ Lo que cambió respecto a este documento al escribir las migraciones 0001 a 0006
 | `ope_impuesto` | `tasa` es `numeric(7,4)` en porcentaje, entre 0 y 100 | |
 | `ope_variante` | `precio` es `numeric(14,2)` y `costo` `numeric(14,4)` | El costo promedio necesita más decimales que el precio |
 | `cat_tipo_metodo_pago` | Se siembra sin `crédito`: efectivo, tarjeta, transferencia y otro | La venta a crédito llega con las cuentas por cobrar de la Fase 15; hasta entonces no hay cómo saldarla |
-| `ope_cliente` | Lleva `id_llave_cifrado_fk` | Toda tabla con columnas cifradas guarda con qué llave rotativa se cifró, para que la rotación pueda reanudarse |
+| `ope_cliente_contacto` | Tabla nueva (migración 0012) con el teléfono y el correo cifrados del cliente y su `id_llave_cifrado_fk`; salen de `ope_cliente` | PowerSync copia las tablas completas (`SELECT *`): una tabla que baja a los dispositivos no puede guardar datos sensibles. Ver [ADR 0004](adr/0004-sincronizacion-con-powersync.md) |
+| `sis_dispositivo_credencial` | Tabla nueva (migración 0012) con el `hash_credencial` del dispositivo; sale de `sis_dispositivo` | El mismo motivo: `sis_dispositivo` baja a los dispositivos |
 | `ope_venta` | Lleva `consecutivo`, único por dispositivo | El folio es la serie del dispositivo más ese consecutivo; guardarlo evita interpretar el texto del folio |
 | `ope_venta` | Lleva `cancelada_en` y `motivo_cancelacion` | La cancelación no borra ni edita partidas: deja constancia de cuándo y por qué |
 | `ope_venta_partida` | `cantidad` es `numeric(14,3)` | Productos a granel vendidos por peso |
@@ -188,7 +189,8 @@ Una propiedad nunca guarda un secreto: los secretos van en variables de entorno.
 | `sis_usuario_sucursal` | Sucursales a las que entra, cuando no son todas | `id_negocio_fk`, `id_usuario_negocio_fk`, `id_sucursal_fk` | No | 5 |
 | `sis_identidad` | La cuenta de Firebase de una persona. Tabla global | `id_usuario_fk`, `id_proveedor_identidad_fk`, `uid_firebase` (único), `correo_cifrado`, `correo_verificado`, `ultimo_acceso_en` | No | 5 |
 | `sis_invitacion` | Invitación para entrar a un negocio | `id_negocio_fk`, `correo_cifrado`, `correo_huella`, `id_rol_fk`, `id_sucursal_fk` (nulo: todas), `hash_token`, `vence_en`, `aceptada_en`, `id_usuario_acepta_fk` | No | 5 |
-| `sis_dispositivo` | Dispositivo enrolado por un administrador. Inactivo significa revocado | `id_negocio_fk`, `id_sucursal_fk`, `nombre`, `id_plataforma_fk`, `serie` (para los folios), `hash_credencial`, `id_usuario_enrola_fk`, `enrolado_en`, `ultima_conexion_en` | Sucursal (sin el hash) | 5 |
+| `sis_dispositivo` | Dispositivo enrolado por un administrador. Inactivo significa revocado | `id_negocio_fk`, `id_sucursal_fk`, `nombre`, `id_plataforma_fk`, `serie` (para los folios), `id_usuario_enrola_fk`, `enrolado_en`, `ultima_conexion_en` | Sucursal | 5 |
+| `sis_dispositivo_credencial` | El hash de la credencial del dispositivo, uno por dispositivo | `id_negocio_fk`, `id_dispositivo_fk` (único), `hash_credencial` | No | 8 |
 | `sis_sesion` | Sesión abierta. Inactiva significa cerrada o revocada | `id_negocio_fk`, `id_usuario_fk`, `id_dispositivo_fk` (nulo), `id_metodo_autenticacion_fk`, `hash_token_renovacion`, `vence_en`, `ultimo_uso_en` | No | 5 |
 | `sis_permiso` | Cada permiso que existe. Tabla global, cargada desde lo que declara cada módulo | `id_modulo_fk`, `recurso`, `id_accion_fk`, `descripcion` | No | 4 |
 | `sis_rol` | Regla de permisos de un negocio | `id_negocio_fk`, `nombre`, `descripcion`, `es_de_sistema` | No | 5 |
@@ -308,9 +310,10 @@ erDiagram
 
 | Tabla | Para qué | Campos propios | Baja al dispositivo | Fase |
 |-------|----------|----------------|---------------------|-----------|
-| `ope_cliente` | Cliente | `nombre`, `telefono_cifrado`, `telefono_huella`, `correo_cifrado`, `correo_huella`, `acepta_whatsapp`, `acepto_whatsapp_en`, `credito_activo`, `limite_credito`, `tasa_credito` (0 o de 2 a 30 %), `es_vip`, `porcentaje_descuento` (0 o de 5 a 50 %, solo VIP), `notas` | Negocio (sin teléfono ni correo) | 7 |
+| `ope_cliente` | Cliente | `nombre`, `acepta_whatsapp`, `acepto_whatsapp_en`, `credito_activo`, `limite_credito`, `tasa_credito` (0 o de 2 a 30 %), `es_vip`, `porcentaje_descuento` (0 o de 5 a 50 %, solo VIP), `notas` | Negocio | 7 |
+| `ope_cliente_contacto` | Teléfono y correo del cliente, cifrados. Uno por cliente | `id_cliente_fk` (único), `telefono_cifrado`, `telefono_huella`, `correo_cifrado`, `correo_huella`, `id_llave_cifrado_fk` | No: se piden a la API con conexión | 8 |
 | `ope_metodo_pago` | Forma de pago del negocio | `nombre`, `id_tipo_metodo_pago_fk` | Negocio | 7 |
-| `ope_venta` | Venta. Solo agregar | `id_sucursal_fk`, `id_dispositivo_fk`, `id_cliente_fk` (nulo), `id_usuario_vendedor_fk`, `folio` (único por negocio), `id_estado_venta_fk`, `subtotal`, `total_descuento`, `total_impuesto`, `total`, `total_pagado`, `cambio`, `ocurrida_en`, `notas` | Sucursal (solo las más recientes) | 7 |
+| `ope_venta` | Venta. Solo agregar | `id_sucursal_fk`, `id_dispositivo_fk`, `id_cliente_fk` (nulo), `id_usuario_vendedor_fk`, `folio` (único por negocio), `id_estado_venta_fk`, `subtotal`, `total_descuento`, `total_impuesto`, `total`, `total_pagado`, `cambio`, `ocurrida_en`, `notas` | Sucursal (por ahora todas; acotarlas a las recientes queda pendiente, ver ADR 0004) | 7 |
 | `ope_venta_partida` | Partida, con la foto del producto al vender | `id_sucursal_fk`, `id_venta_fk`, `id_variante_fk`, `descripcion`, `cantidad`, `precio_unitario`, `importe_descuento`, `importe_impuesto`, `importe`, `costo_unitario` | Sucursal (recientes) | 7 |
 | `ope_venta_partida_impuesto` | Desglose de impuestos de una partida | `id_sucursal_fk`, `id_venta_partida_fk`, `id_impuesto_fk`, `tasa`, `importe` | Sucursal (recientes) | 7 |
 | `ope_venta_pago` | Pago de una venta. Puede haber varios | `id_sucursal_fk`, `id_venta_fk`, `id_metodo_pago_fk`, `importe`, `referencia` | Sucursal (recientes) | 7 |

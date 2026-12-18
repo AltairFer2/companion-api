@@ -150,11 +150,12 @@ Excepciones, cada una con su motivo. Las cuatro primeras las aprobó el propieta
 |---------|----------|--------------|
 | `companion_supervisor` | Todos. Es dueño de los esquemas y de las tablas, y no está sujeto al aislamiento entre negocios | Una persona, para aplicar migraciones y para mantenimiento. **No es una conexión del sistema** |
 | `companion_escritura` | Lectura y actualización: `SELECT`, `INSERT` y `UPDATE` en `sis` y `ope`; solo `SELECT` en `cat` y `aud`. Sin `DELETE` ni `TRUNCATE` | La API y sus tareas en segundo plano |
-| `companion_lectura` | Solo `SELECT`, y solo sobre las tablas y columnas publicadas para sincronizar. Lleva además el atributo de replicación, que PowerSync exige | El servicio de PowerSync. Más adelante, el DWH |
+| `companion_lectura` | Solo `SELECT`, y solo sobre las tablas de la publicación `powersync`, completas. Lleva además el atributo de replicación, que PowerSync exige | El servicio de PowerSync. Más adelante, el DWH |
 
 - El sistema tiene exactamente dos conexiones: la de escritura y la de lectura.
 - La conexión de lectura ve los datos de todos los negocios, porque PowerSync replica la base completa y reparte a cada dispositivo lo suyo con sus reglas de sincronización. Por eso **la API nunca atiende una petición con esa conexión**.
-- `companion_lectura` no puede leer las tablas con secretos (PIN, sesiones, credenciales de dispositivo, llaves de cifrado) ni las columnas cifradas: no se le otorgan.
+- `companion_lectura` no puede leer las tablas con secretos (PIN, sesiones, credenciales de dispositivo, llaves de cifrado) ni los datos cifrados: no se le otorgan.
+- PowerSync copia cada tabla con `SELECT *`, así que el permiso es por tabla y no por columna. Por eso **una tabla que baja a los dispositivos no guarda datos sensibles**: van en una tabla aparte que no baja (por ejemplo `ope_cliente_contacto`). `sis.publicar_para_dispositivos`, que llama `sis.preparar_tabla(..., true)`, se niega a publicar una tabla con columnas `_cifrado`, `_huella`, `hash_`, `id_llave_cifrado_fk` o `llave_envuelta`. Ver [ADR 0004](adr/0004-sincronizacion-con-powersync.md).
 - Cada entorno tiene sus propios usuarios y contraseñas. Todo se lee de variables de entorno y nada se sube al repositorio.
 
 ## 9. Aislamiento entre negocios
