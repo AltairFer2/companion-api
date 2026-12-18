@@ -13,8 +13,17 @@ from common.permissions import (
 )
 
 MODULE_KEY = "clientes"
+CONFIGURE_CREDIT = "clientes.credito.configurar"
 
 PERMISSIONS: tuple[Permission, ...] = (
+    # El crédito, su límite y su tasa, y el VIP con su descuento, son decisiones de riesgo.
+    Permission(
+        MODULE_KEY,
+        "credito",
+        "configurar",
+        "Configurar el crédito, la tasa y el VIP",
+        (ROLE_ADMIN, ROLE_MANAGER),
+    ),
     # Quien vende da de alta al cliente en el mostrador.
     *crud(
         MODULE_KEY,

@@ -453,8 +453,192 @@ def test_one_business_never_reaches_the_sales_of_another(seller: Actor, other_ow
 def test_every_business_starts_with_its_payment_methods(owner: Actor, other_owner: Actor) -> None:
     methods = owner.get("/payment-methods/").data["results"]
 
-    assert [method["name"] for method in methods] == ["Efectivo", "Tarjeta", "Transferencia"]
-    assert owner.get("/payment-methods/").data["count"] == 3
+    assert [method["name"] for method in methods] == [
+        "Efectivo",
+        "Tarjeta",
+        "Transferencia",
+        "Crédito",
+    ]
+    assert owner.get("/payment-methods/").data["count"] == 4
     added = owner.post("/payment-methods/", {"name": "Vales", "payment_type_id": 4})
     assert added.status_code == 201
-    assert other_owner.get("/payment-methods/").data["count"] == 3
+    assert other_owner.get("/payment-methods/").data["count"] == 4
+
+
+# --- Venta a crédito ----------------------------------------------------------------
+
+
+def _credit_customer(owner: Actor) -> str:
+    response = owner.post("/customers/", {"name": "Luis Pérez", "credit_enabled": True})
+    assert response.status_code == 201, response.data
+    return str(response.data["id"])
+
+
+CREDIT_TERMS = {"term_type_id": 1, "number_of_payments": 2, "frequency_id": 1, "rate": "10"}
+
+
+def test_a_sale_on_credit_grants_the_credit_to_the_customer(seller: Actor) -> None:
+    customer = _credit_customer(seller)
+    notebook = _variant(seller, "CUA", "100.00")
+
+    response = seller.post(
+        "/sales/",
+        {
+            "customer_id": customer,
+            "lines": [{"variant_id": notebook, "quantity": "3"}],
+            "payments": [
+                {"payment_method": _method(seller), "amount": "100.00"},
+                {"payment_method": _method(seller, "Crédito"), "amount": "200.00"},
+            ],
+            "credit_terms": CREDIT_TERMS,
+        },
+    )
+
+    assert response.status_code == 201, response.data
+    credits = seller.get("/credits/", sale_id=response.data["id"]).data["results"]
+    assert len(credits) == 1
+    credit = credits[0]
+    assert credit["concept"] == f"Venta {response.data['folio']}"
+    assert (credit["amount"], credit["interest"], credit["total"]) == ("200.00", "20.00", "220.00")
+    assert credit["customer_id"] == customer
+
+
+def test_a_sale_on_credit_needs_customer_and_terms(seller: Actor) -> None:
+    customer = _credit_customer(seller)
+    notebook = _variant(seller, "CUA", "100.00")
+    credit_payment = [{"payment_method": _method(seller, "Crédito"), "amount": "100.00"}]
+    lines = [{"variant_id": notebook, "quantity": "1"}]
+
+    anonymous = seller.post(
+        "/sales/", {"lines": lines, "payments": credit_payment, "credit_terms": CREDIT_TERMS}
+    )
+    no_terms = seller.post(
+        "/sales/", {"customer_id": customer, "lines": lines, "payments": credit_payment}
+    )
+
+    assert anonymous.status_code == 422
+    assert no_terms.status_code == 422
+    assert seller.get("/sales/").data["count"] == 0
+    assert seller.get("/credits/").data["count"] == 0
+
+
+def test_cancelling_a_sale_on_credit_cancels_its_credit(seller: Actor) -> None:
+    customer = _credit_customer(seller)
+    notebook = _variant(seller, "CUA", "100.00")
+    sale = seller.post(
+        "/sales/",
+        {
+            "customer_id": customer,
+            "lines": [{"variant_id": notebook, "quantity": "1"}],
+            "payments": [{"payment_method": _method(seller, "Crédito"), "amount": "100.00"}],
+            "credit_terms": CREDIT_TERMS,
+        },
+    ).data
+
+    cancelled = seller.post(f"/sales/{sale['id']}/cancel/", {"reason": "Devolvió todo"})
+
+    assert cancelled.status_code == 200, cancelled.data
+    credit = seller.get("/credits/", sale_id=sale["id"]).data["results"][0]
+    assert credit["state_id"] == 3
+    assert credit["cancellation_reason"] == "Devolvió todo"
+
+
+# --- Cliente VIP y consumo ----------------------------------------------------------
+
+
+def test_a_vip_customer_gets_its_discount_on_lines_without_one(seller: Actor) -> None:
+    customer = seller.post(
+        "/customers/", {"name": "Marta VIP", "is_vip": True, "discount_rate": "10"}
+    ).data
+    notebook = _variant(seller, "CUA", "100.00", taxed=False)
+    book = _variant(seller, "LIB", "50.00", taxed=False)
+
+    response = seller.post(
+        "/sales/",
+        {
+            "customer_id": customer["id"],
+            "lines": [
+                {"variant_id": notebook, "quantity": "2"},
+                # Un descuento propio de la partida manda, aunque sea cero.
+                {"variant_id": book, "quantity": "1", "discount": "0"},
+            ],
+            "payments": [{"payment_method": _method(seller), "amount": "230.00"}],
+        },
+    )
+
+    assert response.status_code == 201, response.data
+    assert [line["discount"] for line in response.data["lines"]] == ["20.00", "0.00"]
+    assert (response.data["discount_total"], response.data["total"]) == ("20.00", "230.00")
+
+
+def test_a_customer_without_vip_pays_full_price(seller: Actor) -> None:
+    customer = seller.post("/customers/", {"name": "Sin VIP"}).data
+    notebook = _variant(seller, "CUA", "100.00", taxed=False)
+
+    response = seller.post(
+        "/sales/",
+        {
+            "customer_id": customer["id"],
+            "lines": [{"variant_id": notebook, "quantity": "1"}],
+            "payments": [{"payment_method": _method(seller), "amount": "100.00"}],
+        },
+    )
+
+    assert response.status_code == 201, response.data
+    assert response.data["total"] == "100.00"
+
+
+def test_the_customer_summary_splits_cash_and_credit(seller: Actor) -> None:
+    customer = _credit_customer(seller)
+    notebook = _variant(seller, "CUA", "100.00", taxed=False)
+    seller.post(
+        "/sales/",
+        {
+            "customer_id": customer,
+            "lines": [{"variant_id": notebook, "quantity": "3"}],
+            "payments": [
+                {"payment_method": _method(seller), "amount": "100.00"},
+                {"payment_method": _method(seller, "Crédito"), "amount": "200.00"},
+            ],
+            "credit_terms": CREDIT_TERMS,
+        },
+    )
+    cancelled = seller.post(
+        "/sales/",
+        {
+            "customer_id": customer,
+            "lines": [{"variant_id": notebook, "quantity": "1"}],
+            "payments": [{"payment_method": _method(seller), "amount": "100.00"}],
+        },
+    ).data
+    seller.post(f"/sales/{cancelled['id']}/cancel/", {"reason": "Devolución"})
+    direct = seller.post(
+        "/credits/",
+        {
+            "customer_id": customer,
+            "amount": "300.00",
+            "concept": "Pedido especial",
+            "term_type_id": 1,
+            "number_of_payments": 1,
+            "frequency_id": 1,
+        },
+    )
+    assert direct.status_code == 201, direct.data
+
+    summary = seller.get("/sales/customer-summary/", customer_id=customer)
+
+    assert summary.status_code == 200, summary.data
+    data = summary.data
+    assert data["purchases"] == 1
+    assert data["last_purchase_at"] is not None
+    assert (data["cash"], data["credit"], data["total"]) == ("100.00", "500.00", "600.00")
+    assert (data["credit_interest"], data["credit_paid"], data["balance"]) == (
+        "20.00",
+        "0.00",
+        "520.00",
+    )
+
+
+def test_the_customer_summary_needs_an_existing_customer(seller: Actor) -> None:
+    assert seller.get("/sales/customer-summary/").status_code == 400
+    assert seller.get("/sales/customer-summary/", customer_id=str(uuid.uuid4())).status_code == 404

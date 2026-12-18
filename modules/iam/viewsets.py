@@ -36,6 +36,7 @@ from modules.iam.serializers import (
     RoleSerializer,
     SessionGrantSerializer,
     SessionSummarySerializer,
+    SwitchBusinessSerializer,
 )
 
 # `logout` comprueba por su cuenta quién cierra la sesión: el token de acceso o la cookie.
@@ -152,6 +153,20 @@ class AuthViewSet(viewsets.ViewSet):
             serializer.validated_data["device_credential"],
         )
         return _session_response(grant, via_cookie=via_cookie)
+
+    @extend_schema(request=SwitchBusinessSerializer, responses=SessionGrantSerializer)
+    @action(detail=False, methods=["post"])
+    def switch(self, request: Request) -> Response:
+        """Pasa la sesión a otro negocio de la persona o a uno que registra."""
+        serializer = SwitchBusinessSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        business = serializer.validated_data.get("business")
+        grant = services.switch_business(
+            principal_of(request),
+            tenant_id=serializer.validated_data.get("tenant_id"),
+            registration=services.BusinessRegistration(**business) if business else None,
+        )
+        return _session_response(grant, via_cookie=cookies.uses_cookie(request))
 
     @extend_schema(request=None, responses={204: None})
     @action(detail=False, methods=["post"])

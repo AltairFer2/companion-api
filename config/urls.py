@@ -13,6 +13,7 @@ from common.viewsets import CatalogViewSet
 from modules.audit import viewsets as audit
 from modules.catalog import viewsets as catalog
 from modules.customers import viewsets as customers
+from modules.finance import viewsets as finance
 from modules.iam import viewsets as iam
 from modules.org import images as org_images
 from modules.org import viewsets as org
@@ -37,6 +38,7 @@ VIEWSETS: tuple[tuple[str, type[ViewSetMixin], str], ...] = (
     ("audit-log", audit.AuditLogViewSet, "audit-log"),
     # Catálogo
     ("categories", catalog.CategoryViewSet, "category"),
+    ("brands", catalog.BrandViewSet, "brand"),
     ("taxes", catalog.TaxViewSet, "tax"),
     ("products", catalog.ProductViewSet, "product"),
     ("variants", catalog.VariantViewSet, "variant"),
@@ -44,6 +46,9 @@ VIEWSETS: tuple[tuple[str, type[ViewSetMixin], str], ...] = (
     ("customers", customers.CustomerViewSet, "customer"),
     ("payment-methods", sales.PaymentMethodViewSet, "payment-method"),
     ("sales", sales.SaleViewSet, "sale"),
+    # Finanzas
+    ("credit-accounts", finance.CreditAccountViewSet, "credit-account"),
+    ("credits", finance.CreditViewSet, "credit"),
 )
 
 router = DefaultRouter()

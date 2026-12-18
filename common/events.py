@@ -24,7 +24,15 @@ logger = logging.getLogger(__name__)
 
 # cat_tipo_evento: clave -> llave.
 SALE_COMPLETED = "venta.completada"
-EVENT_TYPE_IDS: dict[str, int] = {SALE_COMPLETED: 1}
+CREDIT_GRANTED = "credito.otorgado"
+CREDIT_PAYMENT_RECORDED = "credito.abono_registrado"
+CREDIT_CANCELLED = "credito.cancelado"
+EVENT_TYPE_IDS: dict[str, int] = {
+    SALE_COMPLETED: 1,
+    CREDIT_GRANTED: 2,
+    CREDIT_PAYMENT_RECORDED: 3,
+    CREDIT_CANCELLED: 4,
+}
 EVENT_TYPE_KEYS: dict[int, str] = {type_id: key for key, type_id in EVENT_TYPE_IDS.items()}
 
 MAX_ATTEMPTS = 5

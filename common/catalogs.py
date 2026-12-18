@@ -26,6 +26,12 @@ PAYMENT_TYPES = "payment_types"
 SALE_STATES = "sale_states"
 THEMES = "themes"
 FILE_TYPES = "file_types"
+SUGGESTED_CATEGORIES = "suggested_categories"
+SUGGESTED_BRANDS = "suggested_brands"
+SUGGESTED_PRESENTATIONS = "suggested_presentations"
+CREDIT_STATES = "credit_states"
+CREDIT_TERM_TYPES = "credit_term_types"
+PAYMENT_FREQUENCIES = "payment_frequencies"
 
 
 @dataclass(frozen=True)
@@ -53,6 +59,22 @@ CATALOGS: dict[str, Catalog] = {
     FILE_TYPES: Catalog(
         "tipo_archivo", {"extension": "extension", "content_type": "tipo_contenido"}
     ),
+    SUGGESTED_CATEGORIES: Catalog(
+        "categoria_sugerida",
+        {
+            "business_type_id": "id_tipo_negocio_fk",
+            "sort_order": "orden",
+            "keywords": "palabras_clave",
+        },
+    ),
+    SUGGESTED_BRANDS: Catalog("marca_sugerida", {"business_type_id": "id_tipo_negocio_fk"}),
+    SUGGESTED_PRESENTATIONS: Catalog(
+        "presentacion_sugerida",
+        {"suggested_category_id": "id_categoria_sugerida_fk", "sort_order": "orden"},
+    ),
+    CREDIT_STATES: Catalog("estado_credito"),
+    CREDIT_TERM_TYPES: Catalog("tipo_plazo_credito"),
+    PAYMENT_FREQUENCIES: Catalog("frecuencia_pago"),
 }
 
 

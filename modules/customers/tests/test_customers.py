@@ -76,6 +76,56 @@ def test_whatsapp_consent_records_when_it_was_given(owner: Actor) -> None:
     assert renamed.data["accepts_whatsapp"] is False
 
 
+def test_customers_with_credit_can_be_listed_apart(owner: Actor) -> None:
+    owner.post("/customers/", {"name": "Con crédito", "credit_enabled": True})
+    owner.post("/customers/", {"name": "De contado"})
+
+    with_credit = owner.get("/customers/", credit_enabled="true").data["results"]
+
+    assert [customer["name"] for customer in with_credit] == ["Con crédito"]
+
+
+def test_a_cashier_edits_a_customer_but_not_its_credit(owner: Actor) -> None:
+    customer = owner.post("/customers/", ANA).data
+    cashier = testing.invite(owner, "caja@example.com", ROLE_CASHIER)
+
+    renamed = cashier.patch(f"/customers/{customer['id']}/", {"name": "Ana L."})
+    granted = cashier.patch(f"/customers/{customer['id']}/", {"credit_enabled": True})
+
+    assert renamed.status_code == 200, renamed.data
+    assert granted.status_code == 403
+    for change in ({"credit_rate": "5"}, {"is_vip": True}, {"is_vip": True, "discount_rate": "5"}):
+        assert cashier.patch(f"/customers/{customer['id']}/", change).status_code == 403
+
+
+def test_each_customer_keeps_its_rate_and_its_vip_discount(owner: Actor) -> None:
+    created = owner.post(
+        "/customers/",
+        {
+            "name": "Ana",
+            "credit_enabled": True,
+            "credit_rate": "8",
+            "is_vip": True,
+            "discount_rate": "10",
+        },
+    )
+
+    assert created.status_code == 201, created.data
+    assert (created.data["credit_rate"], created.data["discount_rate"]) == ("8.00", "10.00")
+    assert created.data["is_vip"] is True
+
+
+def test_removing_the_vip_also_removes_its_discount(owner: Actor) -> None:
+    customer = owner.post(
+        "/customers/", {"name": "Ana", "is_vip": True, "discount_rate": "15"}
+    ).data
+
+    changed = owner.patch(f"/customers/{customer['id']}/", {"is_vip": False})
+
+    assert changed.status_code == 200, changed.data
+    assert (changed.data["is_vip"], changed.data["discount_rate"]) == (False, "0.00")
+
+
 def test_sensitive_data_can_be_changed_and_cleared(owner: Actor) -> None:
     customer = owner.post("/customers/", ANA).data
 
@@ -95,9 +145,14 @@ def test_sensitive_data_can_be_changed_and_cleared(owner: Actor) -> None:
         {"name": "X", "phone": "123"},
         {"name": "X", "email": "no-es-correo"},
         {"name": "X", "credit_limit": "-1"},
+        {"name": "X", "credit_rate": "1.99"},
+        {"name": "X", "credit_rate": "30.01"},
+        {"name": "X", "is_vip": True, "discount_rate": "4.99"},
+        {"name": "X", "is_vip": True, "discount_rate": "50.01"},
+        {"name": "X", "discount_rate": "10"},
     ],
 )
-def test_invalid_customers_are_rejected(owner: Actor, body: dict[str, str]) -> None:
+def test_invalid_customers_are_rejected(owner: Actor, body: dict[str, object]) -> None:
     response = owner.post("/customers/", body)
 
     assert response.status_code == 400
@@ -138,3 +193,70 @@ def test_one_business_never_reaches_the_customers_of_another(
     with acting_as(other_owner.tenant_id), connection.cursor() as cursor:
         cursor.execute("SELECT count(*) FROM ope.ope_cliente")
         assert cursor.fetchone() == (0,)
+
+
+# --- Importación desde otro sistema ----------------------------------------------
+
+CUSTOMERS_CSV = (
+    "Cliente,Celular,Correo,Límite de crédito\n"
+    "Ana López,55 1234 5678,ana@example.com,500\n"
+    "Beto Ruiz,,,\n"
+).encode()
+
+
+def _customers_by_name(actor: Actor) -> dict[str, dict[str, object]]:
+    results = actor.get("/customers/", page_size=100).data["results"]
+    return {customer["name"]: customer for customer in results}
+
+
+def test_import_creates_customers_and_turns_on_their_credit(owner: Actor) -> None:
+    response = testing.import_file(owner, "customers", CUSTOMERS_CSV, confirm=True)
+
+    assert response.status_code == 200, response.data
+    assert response.data["totals"] == {"created": 2, "updated": 0, "failed": 0}
+    customers = _customers_by_name(owner)
+    assert customers["Ana López"]["phone"] == "+5512345678"
+    assert customers["Ana López"]["credit_enabled"] is True
+    assert customers["Ana López"]["credit_limit"] == "500.00"
+    assert customers["Beto Ruiz"]["credit_enabled"] is False
+
+
+def test_importing_again_finds_the_customer_by_phone(owner: Actor) -> None:
+    testing.import_file(owner, "customers", CUSTOMERS_CSV, confirm=True)
+    renamed = "Nombre,Teléfono\nAna López Pérez,55 1234 5678\n".encode()
+
+    response = testing.import_file(owner, "customers", renamed, confirm=True)
+
+    assert response.data["totals"] == {"created": 0, "updated": 1, "failed": 0}
+    customers = _customers_by_name(owner)
+    assert "Ana López Pérez" in customers
+    assert "Ana López" not in customers
+
+
+def test_import_reports_a_bad_phone_and_keeps_the_others(owner: Actor) -> None:
+    content = "Nombre,Teléfono\nCarla,123\nDiego,5598765432\n".encode()
+
+    response = testing.import_file(owner, "customers", content, confirm=True)
+
+    failed, created = response.data["rows"]
+    assert failed["action"] == "failed"
+    assert failed["message"].startswith("Teléfono:")
+    assert created["action"] == "created"
+    assert set(_customers_by_name(owner)) == {"Diego"}
+
+
+def test_a_cashier_imports_customers_but_not_their_credit(owner: Actor) -> None:
+    cashier = testing.invite(owner, f"{uuid.uuid4().hex[:6]}@example.com", ROLE_CASHIER)
+
+    response = testing.import_file(cashier, "customers", CUSTOMERS_CSV, confirm=True)
+
+    ana, beto = response.data["rows"]
+    assert ana["action"] == "failed"
+    assert "crédito" in ana["message"]
+    assert beto["action"] == "created"
+
+
+def test_a_viewer_cannot_import_customers(owner: Actor) -> None:
+    viewer = testing.invite(owner, f"{uuid.uuid4().hex[:6]}@example.com", ROLE_VIEWER)
+
+    assert testing.import_file(viewer, "customers", CUSTOMERS_CSV).status_code == 403

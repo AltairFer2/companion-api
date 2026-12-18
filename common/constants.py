@@ -6,6 +6,10 @@ migraciones e iguales en todos los entornos.
 
 import uuid
 
+# Lo que agrega la envoltura multipart a un archivo subido: margen al comparar
+# el tamaño declarado de la petición contra el límite del archivo.
+MULTIPART_OVERHEAD_BYTES = 64 * 1024
+
 # cat_estatus
 STATUS_ACTIVE = 1
 STATUS_INACTIVE = 2
@@ -87,6 +91,7 @@ ACTION_IDS = {
     "aplicar": 8,
     "configurar": 9,
     "enviar": 10,
+    "abonar": 11,
 }
 ACTION_KEYS = {action_id: key for key, action_id in ACTION_IDS.items()}
 

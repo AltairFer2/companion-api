@@ -26,3 +26,56 @@ class BaseSerializer[ModelT: BaseModel](serializers.ModelSerializer[ModelT]):
         if self.instance is not None:
             attrs.pop("id", None)
         return attrs
+
+
+# --- Importación desde un archivo -------------------------------------------------
+
+
+class ImportRequestSerializer(serializers.Serializer[Any]):
+    file = serializers.FileField(help_text="Archivo .xlsx o .csv; la primera fila son los títulos.")
+    mapping = serializers.JSONField(
+        binary=True,
+        required=False,
+        help_text=(
+            'Qué columna trae cada campo, como {"name": "Descripción"}. '
+            "Sin ella, se reconocen por su título."
+        ),
+    )
+    confirm = serializers.BooleanField(
+        default=False, help_text="Sin confirmar solo se revisa: nada se guarda."
+    )
+
+    def validate_mapping(self, value: Any) -> dict[str, Any]:
+        if not isinstance(value, dict) or not all(
+            isinstance(column, str | None) for column in value.values()
+        ):
+            raise serializers.ValidationError("Debe ser un objeto de campo a columna.")
+        return value
+
+
+class ImportFieldSerializer(serializers.Serializer[Any]):
+    key = serializers.CharField()
+    title = serializers.CharField()
+    is_required = serializers.BooleanField()
+
+
+class ImportRowSerializer(serializers.Serializer[Any]):
+    row = serializers.IntegerField(help_text="Número de fila en el archivo.")
+    action = serializers.ChoiceField(choices=("created", "updated", "failed"))
+    title = serializers.CharField(help_text="Nombre del registro, para reconocer la fila.")
+    message = serializers.CharField(allow_blank=True)
+
+
+class ImportTotalsSerializer(serializers.Serializer[Any]):
+    created = serializers.IntegerField()
+    updated = serializers.IntegerField()
+    failed = serializers.IntegerField()
+
+
+class ImportReportSerializer(serializers.Serializer[Any]):
+    available_fields = ImportFieldSerializer(many=True)
+    columns = serializers.ListField(child=serializers.CharField())
+    mapping = serializers.DictField(child=serializers.CharField(allow_null=True))
+    rows = ImportRowSerializer(many=True)
+    totals = ImportTotalsSerializer()
+    applied = serializers.BooleanField(help_text="Si se guardó o solo se revisó.")

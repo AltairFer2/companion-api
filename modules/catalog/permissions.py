@@ -21,6 +21,7 @@ _VIEWERS = (ROLE_CASHIER, ROLE_WAREHOUSE, ROLE_VIEWER)
 
 PERMISSIONS: tuple[Permission, ...] = (
     *crud(MODULE_KEY, "categoria", "categorías", manage=_MANAGERS, view=_VIEWERS),
+    *crud(MODULE_KEY, "marca", "marcas", manage=_MANAGERS, view=_VIEWERS),
     *crud(MODULE_KEY, "impuesto", "impuestos", manage=_MANAGERS, view=_VIEWERS),
     # Incluye las variantes: son parte del producto.
     *crud(MODULE_KEY, "producto", "productos y sus variantes", manage=_MANAGERS, view=_VIEWERS),

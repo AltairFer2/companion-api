@@ -5,7 +5,7 @@ from typing import Any
 from rest_framework import serializers
 
 from common.serializers import COMMON_FIELDS, BaseSerializer
-from modules.catalog.models import Category, Product, Tax, Variant
+from modules.catalog.models import Brand, Category, Product, Tax, Variant
 
 MAX_RATE = 100
 
@@ -14,6 +14,12 @@ class CategorySerializer(BaseSerializer[Category]):
     class Meta:
         model = Category
         fields = (*COMMON_FIELDS, "name", "parent", "sort_order")
+
+
+class BrandSerializer(BaseSerializer[Brand]):
+    class Meta:
+        model = Brand
+        fields = (*COMMON_FIELDS, "name")
 
 
 class TaxSerializer(BaseSerializer[Tax]):
@@ -29,6 +35,8 @@ class ProductVariantSerializer(serializers.ModelSerializer[Variant]):
 
     id = serializers.UUIDField(required=False)
     name = serializers.CharField(max_length=100, required=False, allow_null=True, allow_blank=True)
+    # Sin SKU, el catálogo le asigna el siguiente consecutivo.
+    sku = serializers.CharField(max_length=40, required=False, allow_blank=True, allow_null=True)
     price = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=0)
     cost = serializers.DecimalField(max_digits=14, decimal_places=4, min_value=0, required=False)
 
@@ -41,6 +49,7 @@ class ProductSerializer(BaseSerializer[Product]):
     tax_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
     variants = ProductVariantSerializer(many=True, required=False)
     category_name = serializers.CharField(source="category.name", read_only=True, allow_null=True)
+    brand_name = serializers.CharField(source="brand.name", read_only=True, allow_null=True)
 
     class Meta:
         model = Product
@@ -50,6 +59,8 @@ class ProductSerializer(BaseSerializer[Product]):
             "description",
             "category",
             "category_name",
+            "brand",
+            "brand_name",
             "product_type_id",
             "unit_id",
             "tracks_inventory",
@@ -61,9 +72,7 @@ class ProductSerializer(BaseSerializer[Product]):
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         attrs = super().validate(attrs)
         if self.instance is None and not attrs.get("variants"):
-            raise serializers.ValidationError(
-                {"variants": "Indica el SKU y el precio del producto."}
-            )
+            raise serializers.ValidationError({"variants": "Indica el precio del producto."})
         return attrs
 
 
@@ -92,3 +101,22 @@ class VariantSerializer(BaseSerializer[Variant]):
             "price",
             "cost",
         )
+
+
+class ProductSuggestionQuerySerializer(serializers.Serializer[Any]):
+    name = serializers.CharField(max_length=150, allow_blank=True)
+    category = serializers.UUIDField(required=False, allow_null=True)
+
+
+class ProductSuggestionSerializer(serializers.Serializer[Any]):
+    """Lo que se propone al capturar un producto. Nada se aplica solo."""
+
+    category = serializers.UUIDField(
+        source="category_id", allow_null=True, help_text="Categoría sugerida por el nombre."
+    )
+    brand = serializers.UUIDField(
+        source="brand_id", allow_null=True, help_text="Marca que aparece en el nombre."
+    )
+    presentations = serializers.ListField(
+        child=serializers.CharField(), help_text="Palabras para armar el nombre de la presentación."
+    )

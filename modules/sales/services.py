@@ -6,10 +6,13 @@ transacción, con la foto de precios del catálogo. No se edita: se cancela.
 
 import uuid
 from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
 from django.db import connection, transaction
+from django.db.models import Count, Max, Sum
 from django.utils import timezone
 
 from common import events, tenancy
@@ -17,14 +20,17 @@ from common.errors import DomainError
 from common.services import BaseService
 from modules.catalog import services as catalog
 from modules.customers import services as customers
+from modules.finance import services as finance
 from modules.iam import services as iam
 from modules.org import services as org
 from modules.sales import totals
 from modules.sales.models import (
     PAYMENT_TYPE_CARD,
     PAYMENT_TYPE_CASH,
+    PAYMENT_TYPE_CREDIT,
     PAYMENT_TYPE_TRANSFER,
     SALE_CANCELLED,
+    SALE_COMPLETED,
     PaymentMethod,
     Sale,
     SaleLine,
@@ -39,6 +45,7 @@ DEFAULT_PAYMENT_METHODS = (
     ("Efectivo", PAYMENT_TYPE_CASH),
     ("Tarjeta", PAYMENT_TYPE_CARD),
     ("Transferencia", PAYMENT_TYPE_TRANSFER),
+    ("Crédito", PAYMENT_TYPE_CREDIT),
 )
 
 
@@ -120,8 +127,16 @@ def _next_folio(device_id: uuid.UUID) -> tuple[int, str]:
     return sequence, f"{iam.device_series(device_id)}-{sequence:0{FOLIO_DIGITS}d}"
 
 
+def _line_discount(line: Mapping[str, Any], gross: Decimal, customer_discount: Decimal) -> Decimal:
+    """El descuento enviado en la partida manda; si no trae, el del cliente VIP."""
+    if line.get("discount") is not None:
+        discount: Decimal = line["discount"]
+        return discount
+    return totals.to_cents(gross * customer_discount / totals.PERCENT)
+
+
 def _priced_lines(
-    lines: list[dict[str, Any]],
+    lines: list[dict[str, Any]], customer_discount: Decimal = totals.ZERO
 ) -> list[tuple[dict[str, Any], catalog.SellableVariant, totals.LineTotals]]:
     """Cada partida con la foto de su variante y sus importes calculados."""
     if not lines:
@@ -139,7 +154,7 @@ def _priced_lines(
                 totals.LineInput(
                     quantity=quantity,
                     unit_price=variant.price,
-                    discount=line.get("discount", totals.ZERO),
+                    discount=_line_discount(line, quantity * variant.price, customer_discount),
                     tax_rates=tuple(tax.rate for tax in variant.taxes),
                 ),
                 prices_include_tax=prices_include_tax,
@@ -152,16 +167,33 @@ def _priced_lines(
     return priced
 
 
+def _payment_types(payments: list[dict[str, Any]]) -> dict[uuid.UUID, int]:
+    """Tipo de cada forma de pago usada en la venta."""
+    return dict(
+        PaymentMethod.objects.filter(
+            pk__in={payment["payment_method"].id for payment in payments}
+        ).values_list("id", "payment_type_id")
+    )
+
+
+def _credit_amount(payments: list[dict[str, Any]]) -> Decimal:
+    """Lo que se paga a crédito: abre un crédito al cliente."""
+    types = _payment_types(payments)
+    return sum(
+        (
+            payment["amount"]
+            for payment in payments
+            if types[payment["payment_method"].id] == PAYMENT_TYPE_CREDIT
+        ),
+        totals.ZERO,
+    )
+
+
 def _validated_payments(payments: list[dict[str, Any]], total: Decimal) -> tuple[Decimal, Decimal]:
     """Total pagado y cambio. Solo el efectivo puede dar cambio."""
     if not payments:
         raise InsufficientPaymentError()
-    methods = {
-        method.id: method
-        for method in PaymentMethod.objects.filter(
-            pk__in={payment["payment_method"].id for payment in payments}
-        )
-    }
+    types = _payment_types(payments)
     paid = sum((payment["amount"] for payment in payments), totals.ZERO)
     if paid < total:
         raise InsufficientPaymentError()
@@ -170,7 +202,7 @@ def _validated_payments(payments: list[dict[str, Any]], total: Decimal) -> tuple
         (
             payment["amount"]
             for payment in payments
-            if methods[payment["payment_method"].id].payment_type_id == PAYMENT_TYPE_CASH
+            if types[payment["payment_method"].id] == PAYMENT_TYPE_CASH
         ),
         totals.ZERO,
     )
@@ -187,12 +219,19 @@ class SaleService(BaseService[Sale]):
         """Registra una venta completa y deja pendiente el evento `venta.completada`."""
         device_id, branch_id, seller_id = _selling_point()
         customer_id: uuid.UUID | None = data.get("customer_id")
+        customer_discount = totals.ZERO
         if customer_id is not None:
             customers.ensure_customer(customer_id)
+            customer_discount = customers.vip_discount(customer_id)
 
-        priced = _priced_lines(list(data["lines"]))
+        priced = _priced_lines(list(data["lines"]), customer_discount)
         sale_totals = totals.sale_totals([amounts for _, _, amounts in priced])
         paid, change = _validated_payments(list(data["payments"]), sale_totals.total)
+        on_credit = _credit_amount(list(data["payments"]))
+        if on_credit > totals.ZERO and customer_id is None:
+            raise InvalidSaleError("Para vender a crédito, indica el cliente.")
+        if on_credit > totals.ZERO and not data.get("credit_terms"):
+            raise InvalidSaleError("Para vender a crédito, indica el plazo de pago.")
         sequence, folio = _next_folio(device_id)
 
         sale = Sale(
@@ -245,6 +284,18 @@ class SaleService(BaseService[Sale]):
                 reference=payment.get("reference") or None,
             )
 
+        if on_credit > totals.ZERO and customer_id is not None:
+            terms = dict(data["credit_terms"])
+            finance.grant_credit(
+                customer_id=customer_id,
+                amount=on_credit,
+                concept=f"Venta {folio}",
+                terms=finance.CreditTerms.from_data(terms),
+                rate=terms.get("rate"),
+                sale_id=sale.id,
+                branch_id=branch_id,
+            )
+
         # El evento solo lleva identificadores, nunca datos de la venta ni del cliente.
         self.publish(events.SALE_COMPLETED, sale.id, {"id_venta": str(sale.id)})
         return sale
@@ -255,6 +306,7 @@ class SaleService(BaseService[Sale]):
         sale: Sale = Sale.all_objects.select_for_update().get(pk=instance.pk)
         if sale.state_id == SALE_CANCELLED:
             raise SaleAlreadyCancelledError()
+        finance.cancel_credits_of_sale(sale.id, reason)
         return self.update(
             sale,
             {
@@ -263,3 +315,45 @@ class SaleService(BaseService[Sale]):
                 "cancellation_reason": reason,
             },
         )
+
+
+# --- Consumo del cliente ------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class CustomerConsumption:
+    """Lo que el cliente ha consumido en el negocio, de contado y a crédito.
+
+    `credit` es lo que llevó a crédito sin el interés: desde una venta o un
+    crédito directo. Las ventas y los créditos cancelados no cuentan.
+    """
+
+    purchases: int
+    last_purchase_at: datetime | None
+    cash: Decimal
+    credit: Decimal
+    total: Decimal
+    credit_interest: Decimal
+    credit_paid: Decimal
+    balance: Decimal
+
+
+def customer_consumption(customer_id: uuid.UUID) -> CustomerConsumption:
+    customers.ensure_customer(customer_id)
+    sales = Sale.all_objects.filter(customer_id=customer_id, state_id=SALE_COMPLETED)
+    sold = sales.aggregate(count=Count("id"), total=Sum("total"), last=Max("occurred_at"))
+    sold_on_credit = SalePayment.objects.filter(
+        sale__in=sales, payment_method__payment_type_id=PAYMENT_TYPE_CREDIT
+    ).aggregate(total=Sum("amount"))["total"]
+    cash = (sold["total"] or totals.ZERO) - (sold_on_credit or totals.ZERO)
+    credit = finance.customer_credit(customer_id)
+    return CustomerConsumption(
+        purchases=sold["count"],
+        last_purchase_at=sold["last"],
+        cash=cash,
+        credit=credit.amount,
+        total=cash + credit.amount,
+        credit_interest=credit.interest,
+        credit_paid=credit.paid,
+        balance=credit.balance,
+    )

@@ -49,6 +49,8 @@ VIEWSET_ACTIONS: dict[str, str] = {
     "partial_update": EDIT,
     "destroy": DEACTIVATE,
     "reactivate": DEACTIVATE,
+    # Importar crea registros; cambiar los que ya existen exige además editar.
+    "import_file": CREATE,
 }
 
 

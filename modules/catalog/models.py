@@ -15,6 +15,9 @@ PRODUCT_TYPE_WITH_VARIANTS = 2
 PRODUCT_TYPE_SERVICE = 3
 PRODUCT_TYPE_RECIPE = 4
 
+# cat_unidad_medida
+UNIT_PIECE = 1
+
 
 class Category(TenantModel):
     """Categoría de productos. Puede tener subcategorías."""
@@ -34,6 +37,17 @@ class Category(TenantModel):
     class Meta(TenantModel.Meta):
         db_table = "ope_categoria"
         ordering = ("sort_order", "name")
+
+
+class Brand(TenantModel):
+    """Marca de productos del negocio, como Scribe o Truper."""
+
+    id = primary_key("marca")
+    name = models.CharField(db_column="nombre", max_length=80)
+
+    class Meta(TenantModel.Meta):
+        db_table = "ope_marca"
+        ordering = ("name",)
 
 
 class Tax(TenantModel):
@@ -62,10 +76,18 @@ class Product(TenantModel):
         null=True,
         blank=True,
     )
+    brand = models.ForeignKey(
+        Brand,
+        on_delete=models.DO_NOTHING,
+        db_column="id_marca_fk",
+        related_name="products",
+        null=True,
+        blank=True,
+    )
     product_type_id = models.SmallIntegerField(
         db_column="id_tipo_producto_fk", default=PRODUCT_TYPE_SIMPLE
     )
-    unit_id = models.SmallIntegerField(db_column="id_unidad_medida_fk")
+    unit_id = models.SmallIntegerField(db_column="id_unidad_medida_fk", default=UNIT_PIECE)
     name = models.CharField(db_column="nombre", max_length=150)
     description = models.TextField(db_column="descripcion", null=True, blank=True)
     tracks_inventory = models.BooleanField(db_column="controla_inventario", default=True)

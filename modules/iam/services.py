@@ -16,7 +16,7 @@ from argon2.exceptions import Argon2Error, InvalidHashError
 from django.conf import settings
 from django.db import connection, transaction
 from django.utils import timezone
-from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 
 from common import catalogs, tenancy
 from common.auth import Principal
@@ -36,6 +36,7 @@ from common.constants import (
 from common.errors import DomainError, NotFoundError
 from common.permissions import ROLE_OWNER, SYSTEM_ROLES, Permission, declared_permissions
 from common.services import BaseService
+from modules.catalog import services as catalog
 from modules.iam import tokens
 from modules.iam.firebase import FirebaseIdentity
 from modules.iam.models import (
@@ -352,26 +353,40 @@ def _accept_pending_invitations(user: User, email: str) -> None:
 
 
 def _register_business(user: User, registration: BusinessRegistration) -> Membership:
-    """Registrarse sin invitación crea un negocio y deja a la persona como propietaria."""
+    """Registrar un negocio lo crea con su catálogo inicial y deja a la persona como propietaria.
+
+    Una persona puede registrar varios negocios: cada uno es independiente y
+    entra a ellos eligiendo con cuál trabajar.
+    """
     org.create_business(
         name=registration.name,
         business_type_id=registration.business_type_id,
         time_zone_id=registration.time_zone_id,
     )
+    catalog.prepare_new_business(registration.business_type_id)
     roles = sync_system_roles()
     return _grant_membership(user, roles[ROLE_OWNER], is_owner=True)
+
+
+def _available_memberships(user_id: uuid.UUID) -> tuple[list[Membership], dict[uuid.UUID, str]]:
+    """Las pertenencias de la persona a negocios activos, con el nombre de cada negocio.
+
+    La base le deja ver sus pertenencias en todos sus negocios, aunque la
+    transacción esté en uno solo.
+    """
+    memberships: list[Membership] = list(Membership.objects.filter(user_id=user_id))
+    names = org.business_names([membership.tenant_id for membership in memberships])
+    return [item for item in memberships if item.tenant_id in names], names
 
 
 def _choose_membership(
     user: User, tenant_id: uuid.UUID | None, registration: BusinessRegistration | None
 ) -> Membership:
-    memberships: list[Membership] = list(Membership.objects.filter(user=user))
-    names = org.business_names([membership.tenant_id for membership in memberships])
-    available = [membership for membership in memberships if membership.tenant_id in names]
-    if not available:
-        if registration is None:
-            raise RegistrationRequiredError()
+    if registration is not None:
         return _register_business(user, registration)
+    available, names = _available_memberships(user.id)
+    if not available:
+        raise RegistrationRequiredError()
     if tenant_id is not None:
         chosen = next((item for item in available if item.tenant_id == tenant_id), None)
         if chosen is None:
@@ -556,7 +571,14 @@ def summarize(principal: Principal) -> dict[str, Any]:
             "branch_id": device.branch_id,
         },
         "session_id": principal.session_id,
+        "businesses": _business_choices(principal.user_id),
     }
+
+
+def _business_choices(user_id: uuid.UUID) -> list[dict[str, Any]]:
+    available, names = _available_memberships(user_id)
+    choices = [{"id": item.tenant_id, "name": names[item.tenant_id]} for item in available]
+    return sorted(choices, key=lambda choice: str(choice["name"]).casefold())
 
 
 def _grant(membership: Membership, session: Session, refresh_token: str) -> SessionGrant:
@@ -625,6 +647,32 @@ def exchange(
     if device is not None:
         _enter_tenant(user.id, membership.tenant_id, device.id)
     return _open_session(membership, device, AUTH_METHOD_GOOGLE)
+
+
+@transaction.atomic
+def switch_business(
+    principal: Principal,
+    *,
+    tenant_id: uuid.UUID | None = None,
+    registration: BusinessRegistration | None = None,
+) -> SessionGrant:
+    """Pasa la sesión a otro negocio de la persona, o al que registra en ese momento.
+
+    Cada sesión pertenece a un solo negocio: la actual se cierra y se abre otra,
+    sin volver a pedir la cuenta de Google. El dispositivo enrolado pertenece al
+    negocio anterior, así que no pasa al nuevo.
+    """
+    session: Session = Session.objects.get(pk=principal.session_id)
+    session.set_active(False)
+    user: User = User.objects.get(pk=principal.user_id)
+    tenancy.activate(replace(tenancy.current(), user_id=user.id, tenant_id=None, device_id=None))
+    try:
+        membership = _choose_membership(user, tenant_id, registration)
+    except AuthenticationFailed as failure:
+        # La persona sí está identificada: lo que le falta es acceso a ese negocio.
+        raise PermissionDenied(failure.detail) from failure
+    _enter_tenant(user.id, membership.tenant_id)
+    return _open_session(membership, None, session.auth_method_id)
 
 
 @transaction.atomic

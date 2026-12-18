@@ -104,6 +104,21 @@ class SessionSummarySerializer(serializers.Serializer[Any]):
     branches = NamedReferenceSerializer(many=True)
     device = SessionDeviceSerializer(allow_null=True)
     session_id = serializers.UUIDField()
+    businesses = NamedReferenceSerializer(
+        many=True, help_text="Todos los negocios a los que la persona puede entrar."
+    )
+
+
+class SwitchBusinessSerializer(serializers.Serializer[Any]):
+    """A qué negocio pasa la sesión: uno al que ya pertenece o uno que registra."""
+
+    tenant_id = serializers.UUIDField(required=False)
+    business = BusinessRegistrationSerializer(required=False)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        if ("tenant_id" in attrs) == ("business" in attrs):
+            raise serializers.ValidationError("Indica el negocio al que entras o el que registras.")
+        return attrs
 
 
 class SessionGrantSerializer(serializers.Serializer[Any]):

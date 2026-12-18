@@ -33,8 +33,19 @@ class Customer(EncryptedModelMixin, TenantModel):
     accepted_whatsapp_at = models.DateTimeField(
         db_column="acepto_whatsapp_en", null=True, blank=True, editable=False
     )
+    # Solo un cliente con el crédito activo puede recibirlo. Límite 0: sin límite.
+    credit_enabled = models.BooleanField(db_column="credito_activo", default=False)
     credit_limit = models.DecimalField(
         db_column="limite_credito", max_digits=14, decimal_places=2, default=0
+    )
+    # Tasa fija sobre el total de cada crédito del cliente: 0 o de 2 a 30 %.
+    credit_rate = models.DecimalField(
+        db_column="tasa_credito", max_digits=5, decimal_places=2, default=0
+    )
+    # Un cliente VIP recibe su descuento en las partidas que no traen uno propio.
+    is_vip = models.BooleanField(db_column="es_vip", default=False)
+    discount_rate = models.DecimalField(
+        db_column="porcentaje_descuento", max_digits=5, decimal_places=2, default=0
     )
     notes = models.TextField(db_column="notas", null=True, blank=True)
 

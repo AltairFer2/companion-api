@@ -14,6 +14,7 @@ from rest_framework.response import Response
 
 from common import catalogs
 from common.auth import principal_of
+from common.constants import MULTIPART_OVERHEAD_BYTES
 from common.permissions import EDIT, HasModulePermission, IsAuthenticatedPrincipal
 from common.viewsets import ResourceViewSet
 from modules.org import images, services
@@ -27,8 +28,6 @@ from modules.org.serializers import (
     StoredFileSerializer,
 )
 
-# Lo que puede medir de más una petición por los separadores del formulario.
-MULTIPART_OVERHEAD_BYTES = 64 * 1024
 # Una imagen nunca cambia: su ruta lleva su identificador.
 MEDIA_CACHE_CONTROL = "public, max-age=31536000, immutable"
 MEDIA_CONTENT_SECURITY_POLICY = "default-src 'none'; sandbox"

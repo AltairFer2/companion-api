@@ -2,13 +2,15 @@
 
 import uuid
 from decimal import Decimal
+from io import StringIO
 from typing import Any
 
 import pytest
+from django.core.management import call_command
 from django.db import connection
 from rest_framework.test import APIClient
 
-from common import testing
+from common import imports, testing
 from common.errors import NotFoundError
 from common.permissions import (
     ROLE_ADMIN,
@@ -29,6 +31,10 @@ TAX_TYPE_VAT = 1
 
 
 def _tax(actor: Actor, name: str = "IVA 16 %", rate: str = "16", **extra: Any) -> dict[str, Any]:
+    """El impuesto con ese nombre. Un negocio nuevo ya trae el "IVA 16 %"."""
+    existing = [tax for tax in actor.get("/taxes/").data["results"] if tax["name"] == name]
+    if existing:
+        return dict(existing[0])
     response = actor.post(
         "/taxes/", {"name": name, "tax_type_id": TAX_TYPE_VAT, "rate": rate, **extra}
     )
@@ -70,6 +76,86 @@ def test_global_catalogs_are_public_and_in_english() -> None:
         "receta",
     }
     assert response.data["business_types"]
+
+
+# --- Negocio nuevo ----------------------------------------------------------------
+
+
+def test_a_new_business_starts_with_vat_and_the_categories_of_its_type(owner: Actor) -> None:
+    taxes = owner.get("/taxes/").data["results"]
+    categories = owner.get("/categories/", page_size=100).data["results"]
+
+    assert [(tax["name"], tax["rate"], tax["is_default"]) for tax in taxes] == [
+        ("IVA 16 %", "16.0000", True)
+    ]
+    names = [category["name"] for category in categories]
+    assert names[0] == "Cuadernos y libretas"
+    assert "Copias, impresiones y servicios" in names
+    assert "Herramienta manual" not in names
+    brands = [brand["name"] for brand in owner.get("/brands/", page_size=100).data["results"]]
+    assert {"Scribe", "Bic"} <= set(brands)
+    assert "Truper" not in brands
+
+
+def test_suggested_categories_are_added_once_and_can_be_extended(owner: Actor) -> None:
+    owner.post("/categories/", {"name": "Uniformes"})
+    before = owner.get("/categories/", page_size=100).data["count"]
+
+    with acting_as(owner.tenant_id):
+        added = services.add_suggested_categories(testing.BUSINESS_TYPE_STATIONERY)
+
+    assert added == 0
+    assert owner.get("/categories/", page_size=100).data["count"] == before
+
+
+def test_businesses_registered_before_get_their_categories(owner: Actor) -> None:
+    # Un negocio que cambió de giro, o que se registró antes de las sugerencias.
+    hardware_store = 2
+    with acting_as(owner.tenant_id), connection.cursor() as cursor:
+        cursor.execute(
+            "UPDATE sis.sis_negocio SET id_tipo_negocio_fk = %s WHERE id_negocio_pk = %s",
+            [hardware_store, str(owner.tenant_id)],
+        )
+    before = owner.get("/categories/", page_size=100).data["count"]
+    output = StringIO()
+
+    call_command("prepare_catalogs", stdout=output)
+    call_command("prepare_catalogs", stdout=StringIO())
+
+    names = [row["name"] for row in owner.get("/categories/", page_size=100).data["results"]]
+    brands = [row["name"] for row in owner.get("/brands/", page_size=100).data["results"]]
+    added = len(names) - before
+    assert added > 0
+    assert "categorías y marcas nuevas" in output.getvalue()
+    assert "Herramienta manual" in names
+    # Recibe las marcas de su nuevo giro sin perder las que ya tenía.
+    assert {"Truper", "Scribe"} <= set(brands)
+
+
+def test_the_suggested_categories_catalog_is_public() -> None:
+    response = APIClient().get(f"{testing.API}/catalogs/")
+
+    suggested = response.data["suggested_categories"]
+    assert {row["business_type_id"] for row in suggested} == {1, 2, 3, 4, 5}
+    notebooks = next(row for row in suggested if row["key"] == "papeleria.cuadernos")
+    assert "cuaderno" in notebooks["keywords"].split()
+    presentations = [
+        row["name"]
+        for row in response.data["suggested_presentations"]
+        if row["suggested_category_id"] == notebooks["id"]
+    ]
+    assert "Profesional" in presentations
+    assert any(row["name"] == "Scribe" for row in response.data["suggested_brands"])
+
+
+def test_a_product_carries_its_brand(owner: Actor) -> None:
+    brand = owner.post("/brands/", {"name": "Marca propia"}).data
+
+    product = _product(owner, brand=brand["id"])
+
+    assert (str(product["brand"]), product["brand_name"]) == (str(brand["id"]), "Marca propia")
+    found = owner.get("/products/", search="marca propia").data["results"]
+    assert [row["id"] for row in found] == [product["id"]]
 
 
 # --- Categorías -------------------------------------------------------------------
@@ -160,6 +246,36 @@ def test_a_new_product_gets_the_default_taxes(owner: Actor) -> None:
     assert untaxed["tax_ids"] == []
 
 
+def test_a_quick_product_only_needs_a_name_and_a_price(owner: Actor) -> None:
+    first = owner.post("/products/", {"name": "Lápiz", "variants": [{"price": "8"}]})
+    # La app manda `null` cuando el campo queda vacío; una cadena vacía vale lo mismo.
+    second = owner.post("/products/", {"name": "Goma", "variants": [{"sku": None, "price": "5"}]})
+    typed = _product(owner, variants=[{"sku": "P000010", "price": "1"}])
+    third = owner.post("/products/", {"name": "Regla", "variants": [{"price": "12"}]})
+
+    assert first.status_code == 201, first.data
+    assert first.data["unit_id"] == UNIT_PIECE
+    assert first.data["tax_ids"] != []
+    assert first.data["variants"][0]["sku"] == "P000001"
+    assert second.data["variants"][0]["sku"] == "P000002"
+    assert typed["variants"][0]["sku"] == "P000010"
+    assert third.data["variants"][0]["sku"] == "P000011"
+
+
+def test_editing_a_variant_without_sku_keeps_its_sku(owner: Actor) -> None:
+    product = _product(owner)
+    variant = product["variants"][0]
+
+    response = owner.patch(
+        f"/products/{product['id']}/",
+        {"variants": [{"id": variant["id"], "sku": None, "price": "50"}]},
+    )
+
+    assert response.status_code == 200, response.data
+    assert response.data["variants"][0]["sku"] == "CUA-001"
+    assert response.data["variants"][0]["price"] == "50.00"
+
+
 def test_a_product_needs_a_variant(owner: Actor) -> None:
     missing = owner.post("/products/", {"name": "Sin variante", "unit_id": UNIT_PIECE})
     two = owner.post(
@@ -176,6 +292,40 @@ def test_a_product_needs_a_variant(owner: Actor) -> None:
     assert two.status_code == 422
     assert two.data["code"] == "variantes_invalidas"
     assert owner.get("/products/").data["count"] == 0
+
+
+def test_presentations_decide_whether_a_product_has_variants(owner: Actor) -> None:
+    """La app no pregunta el tipo: una presentación con nombre, o varias, lo deciden."""
+    named = owner.post(
+        "/products/",
+        {"name": "Cuaderno", "variants": [{"name": "Profesional raya", "price": "45"}]},
+    )
+    several = owner.post(
+        "/products/",
+        {
+            "name": "Lápiz",
+            "product_type_id": 1,
+            "variants": [{"name": "HB", "price": "8"}, {"name": "2B", "price": "9"}],
+        },
+    )
+    back_to_simple = owner.patch(
+        f"/products/{named.data['id']}/",
+        {"variants": [{"id": named.data["variants"][0]["id"], "name": None, "price": "45"}]},
+    )
+    service = owner.post(
+        "/products/",
+        {"name": "Copias", "product_type_id": 3, "variants": [{"name": "Carta", "price": "1"}]},
+    )
+
+    assert named.status_code == 201, named.data
+    assert named.data["product_type_id"] == PRODUCT_TYPE_WITH_VARIANTS
+    assert named.data["variants"][0]["name"] == "Profesional raya"
+    assert several.status_code == 201, several.data
+    assert sorted(v["name"] for v in several.data["variants"]) == ["2B", "HB"]
+    assert back_to_simple.data["product_type_id"] == 1
+    assert back_to_simple.data["variants"][0]["name"] is None
+    assert service.data["product_type_id"] == 3
+    assert service.data["variants"][0]["name"] is None
 
 
 def test_a_product_with_variants_keeps_them_in_step(owner: Actor) -> None:
@@ -210,10 +360,13 @@ def test_a_product_with_variants_keeps_them_in_step(owner: Actor) -> None:
         cursor.execute("SELECT id_estatus_fk FROM ope.ope_variante WHERE sku = 'PLA-GR'")
         assert cursor.fetchone() == (2,)
 
+    # Con varias presentaciones, cada una necesita su nombre.
     unnamed = owner.patch(
-        f"/products/{product['id']}/", {"variants": [{"sku": "PLA-X", "price": "1"}]}
+        f"/products/{product['id']}/",
+        {"variants": [{"name": "Chica", "price": "1"}, {"sku": "PLA-X", "price": "1"}]},
     )
     assert unnamed.status_code == 422
+    assert "nombre" in unnamed.data["message"]
 
 
 def test_a_sku_is_unique_within_the_business(owner: Actor, other_owner: Actor) -> None:
@@ -332,12 +485,13 @@ def test_changes_are_logged_and_nothing_is_deleted(owner: Actor) -> None:
         (ROLE_VIEWER, False),
     ],
 )
-@pytest.mark.parametrize("resource", ["categories", "taxes", "products"])
+@pytest.mark.parametrize("resource", ["categories", "brands", "taxes", "products"])
 def test_permissions_by_role_and_action(
     owner: Actor, role: str, can_manage: bool, resource: str
 ) -> None:
     bodies: dict[str, dict[str, Any]] = {
         "categories": {"name": "Nueva"},
+        "brands": {"name": "Nueva"},
         "taxes": {"name": "IVA 8 %", "tax_type_id": TAX_TYPE_VAT, "rate": "8"},
         "products": {"name": "Nuevo", "unit_id": 1, "variants": [{"sku": "N-1", "price": "1"}]},
     }
@@ -443,3 +597,218 @@ def test_a_product_image_must_belong_to_the_business(owner: Actor, other_owner: 
         assert response.status_code == 422
         assert response.data["code"] == "imagen_desconocida"
     assert owner.get("/products/").data["count"] == 0
+
+
+# --- Sugerencias al capturar ------------------------------------------------------
+
+
+def _category_id(owner: Actor, name: str) -> str:
+    categories = owner.get("/categories/", page_size=100).data["results"]
+    return str(next(category["id"] for category in categories if category["name"] == name))
+
+
+def test_the_name_suggests_category_brand_and_presentations(owner: Actor) -> None:
+    response = owner.get("/products/suggest/", name="Cuadernos profesionales Scribe")
+
+    assert response.status_code == 200, response.data
+    assert str(response.data["category"]) == _category_id(owner, "Cuadernos y libretas")
+    brands = owner.get("/brands/", search="Scribe").data["results"]
+    assert str(response.data["brand"]) == str(brands[0]["id"])
+    assert "Profesional" in response.data["presentations"]
+
+
+def test_plurals_and_accents_still_match(owner: Actor) -> None:
+    response = owner.get("/products/suggest/", name="LÁPICES de colores")
+
+    assert str(response.data["category"]) == _category_id(
+        owner, "Escritura: plumas, lápices y marcadores"
+    )
+
+
+def test_with_the_category_chosen_only_its_presentations_are_suggested(owner: Actor) -> None:
+    paper = _category_id(owner, "Papel, cartulinas y hojas")
+
+    response = owner.get("/products/suggest/", name="Cuaderno", category=paper)
+
+    assert response.data["category"] is None
+    assert "Carta" in response.data["presentations"]
+    assert "Profesional" not in response.data["presentations"]
+
+
+def test_an_unknown_name_suggests_nothing(owner: Actor) -> None:
+    response = owner.get("/products/suggest/", name="xyzzy")
+
+    assert response.data == {"category": None, "brand": None, "presentations": []}
+
+
+def test_own_categories_are_suggested_by_their_name(owner: Actor) -> None:
+    uniforms = owner.post("/categories/", {"name": "Uniformes"}).data
+
+    response = owner.get("/products/suggest/", name="Uniforme escolar talla 8")
+
+    assert str(response.data["category"]) == str(uniforms["id"])
+
+
+# --- Importación desde otro sistema ----------------------------------------------
+
+ELEVENTA_CSV = (
+    "Código,Descripción,Precio Costo,Precio Venta,Departamento\n"
+    '750100,Cuaderno profesional raya,30,"$45.50",Cuadernos\n'
+    '750200,Lápiz HB,"3,5",8,Escritura\n'
+).encode()
+
+
+def _products_by_sku(actor: Actor) -> dict[str, dict[str, Any]]:
+    found: dict[str, dict[str, Any]] = {}
+    for product in actor.get("/products/", page_size=100).data["results"]:
+        for variant in product["variants"]:
+            found[variant["sku"]] = {**product, "variant": variant}
+    return found
+
+
+@pytest.mark.parametrize(
+    ("columns", "expected"),
+    [
+        (
+            ["Código", "Descripción", "Precio Costo", "Precio Venta", "Departamento"],
+            {
+                "name": "Descripción",
+                "sku": "Código",
+                "category": "Departamento",
+                "cost": "Precio Costo",
+                "price": "Precio Venta",
+            },
+        ),
+        (
+            ["Code", "Name", "Group", "Barcode", "Cost", "Price", "Description"],
+            {
+                "name": "Name",
+                "sku": "Code",
+                "barcode": "Barcode",
+                "category": "Group",
+                "cost": "Cost",
+                "price": "Price",
+                "description": "Description",
+            },
+        ),
+        (
+            ["Clave", "Descripción", "Marca", "Precio Compra", "Precio1"],
+            {
+                "name": "Descripción",
+                "sku": "Clave",
+                "brand": "Marca",
+                "cost": "Precio Compra",
+                "price": "Precio1",
+            },
+        ),
+    ],
+    ids=["eleventa", "aronium", "sicar"],
+)
+def test_import_recognizes_the_columns_of_other_systems(
+    columns: list[str], expected: dict[str, str]
+) -> None:
+    mapping = imports.guess_mapping(columns, services.PRODUCT_IMPORT_FIELDS)
+
+    assert {key: column for key, column in mapping.items() if column} == expected
+
+
+def test_import_preview_reports_every_row_and_saves_nothing(owner: Actor) -> None:
+    response = testing.import_file(owner, "products", ELEVENTA_CSV)
+
+    assert response.status_code == 200, response.data
+    assert response.data["applied"] is False
+    assert response.data["mapping"]["name"] == "Descripción"
+    assert response.data["totals"] == {"created": 2, "updated": 0, "failed": 0}
+    assert [row["title"] for row in response.data["rows"]] == [
+        "Cuaderno profesional raya",
+        "Lápiz HB",
+    ]
+    assert {"750100", "750200"}.isdisjoint(_products_by_sku(owner))
+    assert "Escritura" not in {c["name"] for c in owner.get("/categories/").data["results"]}
+
+
+def test_import_creates_products_with_their_category_and_prices(owner: Actor) -> None:
+    response = testing.import_file(owner, "products", ELEVENTA_CSV, confirm=True)
+
+    assert response.status_code == 200, response.data
+    assert response.data["applied"] is True
+    products = _products_by_sku(owner)
+    notebook, pencil = products["750100"], products["750200"]
+    assert notebook["category_name"] == "Cuadernos"  # la sugerida que ya tenía el negocio
+    assert pencil["category_name"] == "Escritura"
+    assert Decimal(notebook["variant"]["price"]) == Decimal("45.50")
+    assert Decimal(pencil["variant"]["cost"]) == Decimal("3.5")
+    names = [c["name"] for c in owner.get("/categories/", page_size=100).data["results"]]
+    assert names.count("Cuadernos") == 1
+
+
+def test_importing_again_updates_by_sku_without_duplicating(owner: Actor) -> None:
+    testing.import_file(owner, "products", ELEVENTA_CSV, confirm=True)
+    new_prices = "Código,Descripción,Precio Venta\n750100,Cuaderno profesional raya,49\n"
+
+    response = testing.import_file(owner, "products", new_prices.encode(), confirm=True)
+
+    assert response.data["totals"] == {"created": 0, "updated": 1, "failed": 0}
+    notebook = _products_by_sku(owner)["750100"]
+    assert Decimal(notebook["variant"]["price"]) == Decimal("49")
+    assert Decimal(notebook["variant"]["cost"]) == Decimal("30")  # sin columna de costo, se queda
+    matching = owner.get("/products/", search="Cuaderno profesional raya").data["results"]
+    assert len(matching) == 1
+
+
+def test_import_skips_rows_with_errors_and_saves_the_rest(owner: Actor) -> None:
+    content = (
+        b"Nombre,Precio,Marca\n"
+        b"Goma blanca,6,Pelikan\n"
+        b"Sacapuntas,barato,\n"
+        b",10,\n"
+        b"Goma blanca,7,Pelikan\n"
+    )
+
+    response = testing.import_file(owner, "products", content, confirm=True)
+
+    rows = response.data["rows"]
+    assert [row["action"] for row in rows] == ["created", "failed", "failed", "updated"]
+    assert rows[1]["row"] == 3
+    assert rows[1]["message"].startswith("Precio de venta:")
+    assert rows[2]["message"].startswith("Nombre:")
+    erasers = owner.get("/products/", search="Goma blanca").data["results"]
+    assert len(erasers) == 1
+    assert erasers[0]["brand_name"] == "Pelikan"
+    assert Decimal(erasers[0]["variants"][0]["price"]) == Decimal("7")
+    assert not owner.get("/products/", search="Sacapuntas").data["results"]
+
+
+def test_import_uses_the_barcode_as_sku_and_accepts_a_chosen_mapping(owner: Actor) -> None:
+    content = "Artículo,EAN,Importe\nTijeras escolares,7501234567890,25\n".encode()
+    mapping = {"name": "Artículo", "barcode": "EAN", "price": "Importe"}
+
+    response = testing.import_file(owner, "products", content, mapping=mapping, confirm=True)
+
+    assert response.data["totals"]["created"] == 1, response.data
+    assert _products_by_sku(owner)["7501234567890"]["name"] == "Tijeras escolares"
+
+
+def test_import_rejects_a_file_without_the_required_columns(owner: Actor) -> None:
+    response = testing.import_file(owner, "products", b"Color,Talla\nrojo,M\n")
+
+    assert response.status_code == 422
+    assert response.data["code"] == "columnas_invalidas"
+
+
+def test_import_does_not_touch_another_business(owner: Actor, other_owner: Actor) -> None:
+    testing.import_file(owner, "products", ELEVENTA_CSV, confirm=True)
+
+    response = testing.import_file(other_owner, "products", ELEVENTA_CSV, confirm=True)
+
+    assert response.data["totals"] == {"created": 2, "updated": 0, "failed": 0}
+    assert Decimal(_products_by_sku(owner)["750100"]["variant"]["price"]) == Decimal("45.50")
+
+
+@pytest.mark.parametrize(("role", "allowed"), [(ROLE_MANAGER, True), (ROLE_CASHIER, False)])
+def test_import_needs_permission_to_create_products(owner: Actor, role: str, allowed: bool) -> None:
+    member = testing.invite(owner, f"{uuid.uuid4().hex[:6]}@example.com", role)
+
+    response = testing.import_file(member, "products", ELEVENTA_CSV)
+
+    assert response.status_code == (200 if allowed else 403)

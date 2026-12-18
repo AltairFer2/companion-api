@@ -14,6 +14,8 @@ MAX_LINES = 500
 MAX_PAYMENTS = 10
 MIN_QUANTITY = Decimal("0.001")
 MIN_PAYMENT = Decimal("0.01")
+MAX_CREDIT_PAYMENTS = 60
+MAX_CREDIT_RATE = 30
 
 
 class PaymentMethodSerializer(BaseSerializer[PaymentMethod]):
@@ -72,11 +74,29 @@ class SalePaymentSerializer(serializers.ModelSerializer[SalePayment]):
         read_only_fields = ("id",)
 
 
+class SaleCreditTermsSerializer(serializers.Serializer[Any]):
+    """Plazo de lo que se paga a crédito: pagos con su frecuencia, o una fecha límite.
+
+    La tasa es opcional: sin ella se aplica la del cliente.
+    """
+
+    term_type_id = serializers.IntegerField()
+    number_of_payments = serializers.IntegerField(
+        min_value=1, max_value=MAX_CREDIT_PAYMENTS, required=False, allow_null=True
+    )
+    frequency_id = serializers.IntegerField(required=False, allow_null=True)
+    deadline = serializers.DateField(required=False, allow_null=True)
+    rate = serializers.DecimalField(
+        max_digits=5, decimal_places=2, min_value=0, max_value=MAX_CREDIT_RATE, required=False
+    )
+
+
 class SaleSerializer(BaseSerializer[Sale]):
     lines = SaleLineSerializer(many=True, allow_empty=False)
     payments = SalePaymentSerializer(many=True, allow_empty=False)
     customer_id = serializers.UUIDField(required=False, allow_null=True)
     occurred_at = serializers.DateTimeField(required=False)
+    credit_terms = SaleCreditTermsSerializer(required=False, write_only=True)
 
     class Meta:
         model = Sale
@@ -100,6 +120,7 @@ class SaleSerializer(BaseSerializer[Sale]):
             "cancellation_reason",
             "lines",
             "payments",
+            "credit_terms",
         )
         read_only_fields = (
             "folio",
@@ -130,3 +151,30 @@ class SaleSerializer(BaseSerializer[Sale]):
 
 class SaleCancelSerializer(serializers.Serializer[Any]):
     reason = serializers.CharField(max_length=200)
+
+
+class CustomerConsumptionQuerySerializer(serializers.Serializer[Any]):
+    customer_id = serializers.UUIDField()
+
+
+class CustomerConsumptionSerializer(serializers.Serializer[Any]):
+    """Consumo del cliente en el negocio. Lo de crédito va sin el interés."""
+
+    purchases = serializers.IntegerField(help_text="Ventas completadas.")
+    last_purchase_at = serializers.DateTimeField(allow_null=True)
+    cash = serializers.DecimalField(
+        max_digits=MONEY_DIGITS, decimal_places=MONEY_DECIMALS, help_text="Pagado de contado."
+    )
+    credit = serializers.DecimalField(
+        max_digits=MONEY_DIGITS, decimal_places=MONEY_DECIMALS, help_text="Llevado a crédito."
+    )
+    total = serializers.DecimalField(max_digits=MONEY_DIGITS, decimal_places=MONEY_DECIMALS)
+    credit_interest = serializers.DecimalField(
+        max_digits=MONEY_DIGITS, decimal_places=MONEY_DECIMALS
+    )
+    credit_paid = serializers.DecimalField(
+        max_digits=MONEY_DIGITS, decimal_places=MONEY_DECIMALS, help_text="Abonado a sus créditos."
+    )
+    balance = serializers.DecimalField(
+        max_digits=MONEY_DIGITS, decimal_places=MONEY_DECIMALS, help_text="Lo que debe hoy."
+    )

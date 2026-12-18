@@ -12,14 +12,19 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.serializers import BaseSerializer as DrfBaseSerializer
 
-from common import catalogs, idempotency
-from common.constants import STATUS_ACTIVE
+from common import catalogs, idempotency, imports
+from common.auth import principal_of
+from common.constants import MULTIPART_OVERHEAD_BYTES, STATUS_ACTIVE
 from common.models import BaseModel
+from common.permissions import EDIT
+from common.serializers import ImportReportSerializer, ImportRequestSerializer
 from common.services import BaseService
 
 INCLUDE_INACTIVE_PARAM = "include_inactive"
@@ -39,13 +44,22 @@ class ResourceViewSet[ModelT: BaseModel](viewsets.ModelViewSet[ModelT]):
     service_class: type[BaseService[Any]] | None = None
     # Un recurso que no se inactiva (una venta se cancela) tampoco publica `reactivate`.
     supports_inactivation: bool = True
+    # Solo el recurso que declara cómo importarse publica `import`.
+    importer: imports.Importer[Any] | None = None
+    # Sin límite propio; la importación usa el de los archivos.
+    throttle_scope: str | None = None
+    # Nombres de los campos del serializador para los mensajes de error de la importación.
+    import_labels: dict[str, str] = {}
 
     @classmethod
     def get_extra_actions(cls) -> list[Any]:
         actions: list[Any] = super().get_extra_actions()
-        if cls.supports_inactivation:
-            return actions
-        return [extra for extra in actions if extra.__name__ != "reactivate"]
+        hidden = set()
+        if not cls.supports_inactivation:
+            hidden.add("reactivate")
+        if cls.importer is None:
+            hidden.add("import_file")
+        return [extra for extra in actions if extra.__name__ not in hidden]
 
     def get_service(self) -> BaseService[ModelT]:
         if self.service_class is not None:
@@ -120,6 +134,60 @@ class ResourceViewSet[ModelT: BaseModel](viewsets.ModelViewSet[ModelT]):
     def reactivate(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         instance = self.get_service().reactivate(self.get_object())
         return Response(self.get_serializer(instance).data)
+
+    # --- Importación desde un archivo --------------------------------------
+
+    @extend_schema(
+        request={"multipart/form-data": ImportRequestSerializer},
+        responses=ImportReportSerializer,
+    )
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="import",
+        parser_classes=(MultiPartParser,),
+        throttle_scope="files",
+    )
+    def import_file(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        """Trae registros de un .xlsx o .csv, por ejemplo exportado de otro sistema.
+
+        Sin `confirm` solo revisa y reporta qué haría con cada fila; con
+        `confirm` guarda las filas válidas y omite las que tienen error.
+        """
+        importer = self.importer
+        if importer is None:  # pragma: no cover - la acción no se publica sin él
+            raise PermissionDenied()
+        declared_bytes = int(request.META.get("CONTENT_LENGTH") or 0)
+        if declared_bytes > imports.MAX_IMPORT_BYTES + MULTIPART_OVERHEAD_BYTES:
+            raise imports.ImportFileTooLargeError()
+        body = ImportRequestSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        table = imports.read_table(body.validated_data["file"])
+        mapping = imports.resolve_mapping(
+            table.columns, importer.fields, body.validated_data.get("mapping")
+        )
+        report = imports.run(
+            table,
+            importer,
+            mapping,
+            self._save_imported,
+            confirm=body.validated_data["confirm"],
+            payload_labels=self.import_labels,
+        )
+        return Response(ImportReportSerializer(report).data)
+
+    def _save_imported(self, payload: dict[str, Any], existing: ModelT | None) -> None:
+        """Guarda una fila igual que el formulario: mismo serializador y mismo servicio."""
+        if existing is not None and not principal_of(self.request).can(
+            f"{self.permission_module}.{self.permission_resource}.{EDIT}"
+        ):
+            raise PermissionDenied("Ya existe y no tienes permiso para cambiarlo.")
+        serializer = self.get_serializer(existing, data=payload, partial=existing is not None)
+        serializer.is_valid(raise_exception=True)
+        if existing is None:
+            self.perform_create(serializer)
+        else:
+            self.perform_update(serializer)
 
 
 class CatalogViewSet(viewsets.ViewSet):

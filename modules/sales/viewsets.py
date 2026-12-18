@@ -1,17 +1,21 @@
 """Vistas del módulo `sales`."""
 
+from dataclasses import asdict
 from typing import Any
 
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework.decorators import action
 from rest_framework.request import Request
 from rest_framework.response import Response
 
+from common.permissions import VIEW
 from common.viewsets import ResourceViewSet
 from modules.sales import services
 from modules.sales.models import PaymentMethod, Sale
 from modules.sales.permissions import CANCEL, MODULE_KEY
 from modules.sales.serializers import (
+    CustomerConsumptionQuerySerializer,
+    CustomerConsumptionSerializer,
     PaymentMethodSerializer,
     SaleCancelSerializer,
     SaleSerializer,
@@ -43,7 +47,7 @@ class SaleViewSet(ResourceViewSet[Sale]):
     service_class = services.SaleService
     permission_module = MODULE_KEY
     permission_resource = "venta"
-    permission_actions = {"cancel": CANCEL}
+    permission_actions = {"cancel": CANCEL, "customer_summary": VIEW}
     http_method_names = ("get", "post", "head", "options")
     supports_inactivation = False
     filterset_fields = ("state_id", "branch_id", "device_id", "customer_id", "seller_id")
@@ -57,3 +61,15 @@ class SaleViewSet(ResourceViewSet[Sale]):
         body.is_valid(raise_exception=True)
         sale = services.SaleService().cancel(self.get_object(), body.validated_data["reason"])
         return Response(self.get_serializer(sale).data)
+
+    @extend_schema(
+        parameters=[OpenApiParameter("customer_id", str, required=True)],
+        responses=CustomerConsumptionSerializer,
+    )
+    @action(detail=False, methods=["get"], url_path="customer-summary")
+    def customer_summary(self, request: Request) -> Response:
+        """Consumo del cliente: de contado, a crédito y lo que debe."""
+        query = CustomerConsumptionQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        consumption = services.customer_consumption(query.validated_data["customer_id"])
+        return Response(CustomerConsumptionSerializer(asdict(consumption)).data)

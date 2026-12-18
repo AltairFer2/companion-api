@@ -1,7 +1,8 @@
 """Utilidades de prueba compartidas por todos los módulos."""
 
+import json
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -117,6 +118,25 @@ def uploaded_image_url(actor: Actor) -> str:
     response = upload_image(actor)
     assert response.status_code == 201, response.data
     return str(response.data["url"])
+
+
+def import_file(
+    actor: Actor,
+    resource: str,
+    content: bytes,
+    *,
+    name: str = "datos.csv",
+    mapping: Mapping[str, str | None] | None = None,
+    confirm: bool = False,
+) -> Response:
+    """Sube un archivo a `/<recurso>/import/` como lo hace la app."""
+    body: dict[str, Any] = {
+        "file": SimpleUploadedFile(name, content),
+        "confirm": "true" if confirm else "false",
+    }
+    if mapping is not None:
+        body["mapping"] = json.dumps(dict(mapping))
+    return actor.client.post(f"{API}/{resource}/import/", body, format="multipart")
 
 
 def exchange(email: str, **body: Any) -> Response:
