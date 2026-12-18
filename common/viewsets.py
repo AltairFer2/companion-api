@@ -166,6 +166,7 @@ class ResourceViewSet[ModelT: BaseModel](viewsets.ModelViewSet[ModelT]):
         mapping = imports.resolve_mapping(
             table.columns, importer.fields, body.validated_data.get("mapping")
         )
+        overrides = imports.check_overrides(importer.fields, body.validated_data.get("overrides"))
         report = imports.run(
             table,
             importer,
@@ -173,6 +174,7 @@ class ResourceViewSet[ModelT: BaseModel](viewsets.ModelViewSet[ModelT]):
             self._save_imported,
             confirm=body.validated_data["confirm"],
             payload_labels=self.import_labels,
+            overrides=overrides,
         )
         return Response(ImportReportSerializer(report).data)
 

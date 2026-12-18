@@ -33,6 +33,11 @@ CSV_SAMPLE_CHARS = 4096
 # Firmas del contenido: un .xlsx es un ZIP; un .xls viejo, un documento OLE.
 XLSX_SIGNATURE = b"PK\x03\x04"
 XLS_SIGNATURE = b"\xd0\xcf\x11\xe0"
+# Lo que otros sistemas escriben en una celda sin dato, como el «(none)» de Aronium.
+EMPTY_MARKERS = frozenset({"", "none", "ninguno", "ninguna", "n a", "null", "sin grupo"})
+INPUT_TEXT = "text"
+INPUT_DECIMAL = "decimal"
+INPUT_CHOICE = "choice"
 ACTION_CREATE = "created"
 ACTION_UPDATE = "updated"
 ACTION_ERROR = "failed"
@@ -71,6 +76,17 @@ class ImportField:
     label: str
     synonyms: tuple[str, ...] = ()
     required: bool = False
+    # Cómo se corrige en la tabla de la vista previa: texto, número o una opción.
+    input: str = INPUT_TEXT
+    # Opciones de un campo `choice`, como (valor, nombre). Se piden al armar el
+    # reporte porque pueden depender del negocio, como sus categorías.
+    choices: Callable[[], list[tuple[str, str]]] | None = None
+    # Un dato que solo sirve para calcular otro, como la cantidad, no se corrige.
+    editable: bool = True
+
+
+# Opciones de un campo `choice` cuando el negocio todavía no tiene ninguna.
+NO_CHOICES: list[tuple[str, str]] = []
 
 
 @dataclass(frozen=True)
@@ -85,6 +101,9 @@ class Importer[ModelT]:
     fields: tuple[ImportField, ...]
     find_existing: Callable[[Mapping[str, str]], ModelT | None]
     to_payload: Callable[[Mapping[str, str], ModelT | None], dict[str, Any]]
+    # Completa la fila antes de guardarla, como adivinar si es un servicio. Lo
+    # que agrega se ve en la vista previa y la persona lo puede corregir.
+    prepare: Callable[[dict[str, str], ModelT | None], dict[str, str]] | None = None
 
 
 @dataclass(frozen=True)
@@ -101,6 +120,8 @@ class RowResult:
     action: str
     title: str
     message: str = ""
+    # Lo que se tomó de la fila, ya con sus correcciones: con esto se corrige.
+    values: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -108,6 +129,8 @@ class ImportReport:
     available_fields: list[dict[str, Any]]
     columns: list[str]
     mapping: dict[str, str | None]
+    # Campos obligatorios sin columna: hasta elegirla, no se revisa ninguna fila.
+    missing_fields: list[str] = field(default_factory=list)
     rows: list[RowResult] = field(default_factory=list)
     applied: bool = False
 
@@ -279,10 +302,12 @@ def resolve_mapping(
         missing_columns = {c for c in mapping.values() if c is not None} - set(columns)
         if missing_columns:
             raise ImportMappingError(f"El archivo no trae la columna «{missing_columns.pop()}».")
-    for item in fields:
-        if item.required and mapping[item.key] is None:
-            raise ImportMappingError(f"Indica qué columna trae «{item.label}».")
     return mapping
+
+
+def missing_fields(fields: Iterable[ImportField], mapping: Mapping[str, str | None]) -> list[str]:
+    """Los campos obligatorios que todavía no tienen columna."""
+    return [item.key for item in fields if item.required and mapping.get(item.key) is None]
 
 
 # --- Ejecución ---------------------------------------------------------------------
@@ -306,7 +331,7 @@ def _row_values(
     return {
         key: cells[positions[column]]
         for key, column in mapping.items()
-        if column is not None and cells[positions[column]]
+        if column is not None and normalize(cells[positions[column]]) not in EMPTY_MARKERS
     }
 
 
@@ -318,6 +343,7 @@ def run[ModelT](
     *,
     confirm: bool,
     payload_labels: Mapping[str, str] | None = None,
+    overrides: Mapping[int, Mapping[str, str]] | None = None,
 ) -> ImportReport:
     """Procesa cada fila con `save`. Sin `confirm` todo se deshace al final: es la vista previa.
 
@@ -326,41 +352,79 @@ def run[ModelT](
     se deshace sola y no detiene a las demás.
     """
     labels = {item.key: item.label for item in importer.fields} | dict(payload_labels or {})
+    overrides = overrides or {}
     report = ImportReport(
-        available_fields=[
-            {"key": item.key, "title": item.label, "is_required": item.required}
-            for item in importer.fields
-        ],
+        available_fields=[_describe(item) for item in importer.fields],
         columns=table.columns,
         mapping=mapping,
+        missing_fields=missing_fields(importer.fields, mapping),
     )
+    if report.missing_fields:
+        if confirm:
+            raise ImportMappingError("Elige primero la columna de cada dato obligatorio.")
+        return report
     with transaction.atomic():
         for number, cells in table.rows:
-            values = _row_values(table, cells, mapping)
-            label = values.get("name") or next(iter(values.values()), "")
-            report.rows.append(_import_row(number, label, values, importer, save, labels))
+            values = _row_values(table, cells, mapping) | dict(overrides.get(number, {}))
+            values = {key: value for key, value in values.items() if value}
+            report.rows.append(_import_row(number, values, importer, save, labels))
         report.applied = confirm
         if not confirm:
             transaction.set_rollback(True)
     return report
 
 
+def _describe(item: ImportField) -> dict[str, Any]:
+    """Un campo como lo necesita la app para asignarle columna y para corregirlo."""
+    choices = item.choices() if item.choices is not None else NO_CHOICES
+    return {
+        "key": item.key,
+        "title": item.label,
+        "is_required": item.required,
+        "input": item.input,
+        "editable": item.editable,
+        "choices": [{"value": value, "name": name} for value, name in choices],
+    }
+
+
+def check_overrides(
+    fields: Iterable[ImportField], overrides: Mapping[str, Any] | None
+) -> dict[int, dict[str, str]]:
+    """Las correcciones por fila (`{"9": {"price": "35"}}`), solo de campos que se corrigen."""
+    editable = {item.key for item in fields if item.editable}
+    checked: dict[int, dict[str, str]] = {}
+    for row, changes in (overrides or {}).items():
+        if not str(row).isdigit() or not isinstance(changes, Mapping):
+            raise ImportMappingError("Las correcciones van por número de fila.")
+        unknown = set(changes) - editable
+        if unknown:
+            raise ImportMappingError(f"No se puede corregir: {', '.join(sorted(unknown))}.")
+        checked[int(row)] = {key: str(value or "").strip() for key, value in changes.items()}
+    return checked
+
+
 def _import_row[ModelT](
     number: int,
-    label: str,
     values: dict[str, str],
     importer: Importer[ModelT],
     save: Callable[[dict[str, Any], ModelT | None], None],
     labels: Mapping[str, str],
 ) -> RowResult:
+    existing: ModelT | None = None
+    title = values.get("name") or next(iter(values.values()), "")
     try:
         with transaction.atomic():
             existing = importer.find_existing(values)
+            if importer.prepare is not None:
+                values = importer.prepare(values, existing)
             save(importer.to_payload(values, existing), existing)
     except ValidationError as error:
-        return RowResult(number, ACTION_ERROR, label, "; ".join(_messages(error.detail, labels)))
+        message = "; ".join(_messages(error.detail, labels))
+        return RowResult(number, ACTION_ERROR, title, message, values)
     except APIException as error:
-        return RowResult(number, ACTION_ERROR, label, str(error.detail))
+        return RowResult(number, ACTION_ERROR, title, str(error.detail), values)
     except IntegrityError:
-        return RowResult(number, ACTION_ERROR, label, "Ya existe un registro con esos datos.")
-    return RowResult(number, ACTION_UPDATE if existing is not None else ACTION_CREATE, label)
+        message = "Ya existe un registro con esos datos."
+        return RowResult(number, ACTION_ERROR, title, message, values)
+    action = ACTION_UPDATE if existing is not None else ACTION_CREATE
+    return RowResult(number, action, title, values=values)

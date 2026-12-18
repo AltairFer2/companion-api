@@ -98,6 +98,11 @@ class Product(TenantModel):
         ordering = ("name",)
 
     @property
+    def is_service(self) -> bool:
+        """Un servicio, como una copia o un trámite: no lleva inventario."""
+        return self.product_type_id == PRODUCT_TYPE_SERVICE
+
+    @property
     def tax_ids(self) -> list[uuid.UUID]:
         """Impuestos vigentes del producto."""
         return [link.tax_id for link in self.tax_links.all()]

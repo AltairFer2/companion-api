@@ -128,6 +128,7 @@ def import_file(
     name: str = "datos.csv",
     mapping: Mapping[str, str | None] | None = None,
     confirm: bool = False,
+    overrides: Mapping[str, Mapping[str, str]] | None = None,
 ) -> Response:
     """Sube un archivo a `/<recurso>/import/` como lo hace la app."""
     body: dict[str, Any] = {
@@ -136,6 +137,8 @@ def import_file(
     }
     if mapping is not None:
         body["mapping"] = json.dumps(dict(mapping))
+    if overrides is not None:
+        body["overrides"] = json.dumps({row: dict(changes) for row, changes in overrides.items()})
     return actor.client.post(f"{API}/{resource}/import/", body, format="multipart")
 
 

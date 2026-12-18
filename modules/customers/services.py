@@ -142,6 +142,7 @@ CUSTOMER_IMPORT_FIELDS = (
         "credit_limit",
         "Límite de crédito",
         ("limite credito", "limite de credito", "credito", "credit limit", "limite"),
+        input=imports.INPUT_DECIMAL,
     ),
     imports.ImportField("notes", "Notas", ("comentarios", "observaciones", "notes")),
 )

@@ -325,7 +325,30 @@ def test_presentations_decide_whether_a_product_has_variants(owner: Actor) -> No
     assert back_to_simple.data["product_type_id"] == 1
     assert back_to_simple.data["variants"][0]["name"] is None
     assert service.data["product_type_id"] == 3
-    assert service.data["variants"][0]["name"] is None
+    assert service.data["variants"][0]["name"] == "Carta"
+
+
+def test_a_service_has_no_inventory_and_can_have_presentations(owner: Actor) -> None:
+    copies = owner.post(
+        "/products/",
+        {
+            "name": "Copias",
+            "is_service": True,
+            "variants": [{"name": "Carta", "price": "1"}, {"name": "Oficio", "price": "1.5"}],
+        },
+    )
+    assert copies.status_code == 201, copies.data
+    assert copies.data["is_service"] is True
+    assert copies.data["product_type_id"] == 3
+    assert copies.data["tracks_inventory"] is False
+    assert sorted(v["name"] for v in copies.data["variants"]) == ["Carta", "Oficio"]
+
+    product = owner.patch(f"/products/{copies.data['id']}/", {"is_service": False})
+
+    assert product.status_code == 200, product.data
+    assert product.data["is_service"] is False
+    assert product.data["product_type_id"] == PRODUCT_TYPE_WITH_VARIANTS
+    assert product.data["tracks_inventory"] is True
 
 
 def test_a_product_with_variants_keeps_them_in_step(owner: Actor) -> None:
@@ -617,6 +640,29 @@ def test_the_name_suggests_category_brand_and_presentations(owner: Actor) -> Non
     assert "Profesional" in response.data["presentations"]
 
 
+@pytest.mark.parametrize(
+    ("name", "is_service"),
+    [
+        ("CURP", True),
+        ("Lápiz HB", False),
+        ("Duplicado de llave", True),
+        ("Llave Stilson 14", False),
+        ("Corte de vidrio", True),
+        ("Disco de corte", False),
+        ("Recarga Telcel 100", True),
+        ("Servicio a domicilio", True),
+        ("Recibo de luz", True),
+        ("Block de recibos", False),
+    ],
+)
+def test_the_name_tells_a_service_from_a_product(owner: Actor, name: str, is_service: bool) -> None:
+    """Con las palabras de servicio de cada giro, sin confundir «Disco de corte»."""
+    response = owner.get("/products/suggest/", name=name)
+
+    assert response.status_code == 200, response.data
+    assert response.data["is_service"] is is_service
+
+
 def test_plurals_and_accents_still_match(owner: Actor) -> None:
     response = owner.get("/products/suggest/", name="LÁPICES de colores")
 
@@ -638,7 +684,12 @@ def test_with_the_category_chosen_only_its_presentations_are_suggested(owner: Ac
 def test_an_unknown_name_suggests_nothing(owner: Actor) -> None:
     response = owner.get("/products/suggest/", name="xyzzy")
 
-    assert response.data == {"category": None, "brand": None, "presentations": []}
+    assert response.data == {
+        "category": None,
+        "brand": None,
+        "presentations": [],
+        "is_service": False,
+    }
 
 
 def test_own_categories_are_suggested_by_their_name(owner: Actor) -> None:
@@ -789,11 +840,47 @@ def test_import_uses_the_barcode_as_sku_and_accepts_a_chosen_mapping(owner: Acto
     assert _products_by_sku(owner)["7501234567890"]["name"] == "Tijeras escolares"
 
 
-def test_import_rejects_a_file_without_the_required_columns(owner: Actor) -> None:
-    response = testing.import_file(owner, "products", b"Color,Talla\nrojo,M\n")
+def test_import_asks_for_the_required_columns_before_reading_rows(owner: Actor) -> None:
+    content = b"Color,Talla\nrojo,M\n"
 
-    assert response.status_code == 422
-    assert response.data["code"] == "columnas_invalidas"
+    preview = testing.import_file(owner, "products", content)
+    confirmed = testing.import_file(owner, "products", content, confirm=True)
+
+    assert preview.status_code == 200, preview.data
+    assert preview.data["missing_fields"] == ["name"]
+    assert preview.data["columns"] == ["Color", "Talla"]
+    assert preview.data["rows"] == []
+    assert confirmed.status_code == 422
+    assert confirmed.data["code"] == "columnas_invalidas"
+
+
+# Así exporta Aronium su reporte de existencias: sin precio por pieza.
+ARONIUM_STOCK_CSV = (
+    "#,Código,Grupo de productos,Producto,Cant.,UM,Cost price,Cost bef. tax,"
+    "Costo incl. impuesto,Base imponible,Total\n"
+    "1,800,(none),ABACO DE MADERA,3,,21.40,64.20,64.20,105,105\n"
+    "2,801,(none),BORRADOR,-2,,3,-6,-6,-14,-14\n"
+    "3,802,(none),CARPETA,0,,10,0,0,0,0\n"
+).encode()
+
+
+def test_import_takes_the_price_from_an_aronium_stock_report(owner: Actor) -> None:
+    response = testing.import_file(owner, "products", ARONIUM_STOCK_CSV, confirm=True)
+
+    assert response.status_code == 200, response.data
+    mapping = response.data["mapping"]
+    assert (mapping["cost"], mapping["quantity"], mapping["sales_total"]) == (
+        "Cost price",
+        "Cant.",
+        "Total",
+    )
+    assert [row["action"] for row in response.data["rows"]] == ["created", "created", "failed"]
+    assert "sin existencia" in response.data["rows"][2]["message"]
+    products = _products_by_sku(owner)
+    assert Decimal(products["800"]["variant"]["price"]) == Decimal("35")
+    assert Decimal(products["800"]["variant"]["cost"]) == Decimal("21.40")
+    assert Decimal(products["801"]["variant"]["price"]) == Decimal("7")
+    assert products["800"]["category"] is None  # «(none)» es sin grupo
 
 
 def test_import_does_not_touch_another_business(owner: Actor, other_owner: Actor) -> None:
@@ -812,3 +899,67 @@ def test_import_needs_permission_to_create_products(owner: Actor, role: str, all
     response = testing.import_file(member, "products", ELEVENTA_CSV)
 
     assert response.status_code == (200 if allowed else 403)
+
+
+def test_import_describes_its_fields_for_correcting_rows(owner: Actor) -> None:
+    response = testing.import_file(owner, "products", ARONIUM_STOCK_CSV)
+
+    fields = {field["key"]: field for field in response.data["available_fields"]}
+    assert fields["price"]["input"] == "decimal"
+    assert fields["kind"]["choices"] == [
+        {"value": "producto", "name": "Producto"},
+        {"value": "servicio", "name": "Servicio"},
+    ]
+    assert {"value": "Material escolar", "name": "Material escolar"} in fields["category"][
+        "choices"
+    ]
+    assert fields["quantity"]["editable"] is False
+    first = response.data["rows"][0]
+    assert first["values"]["name"] == "ABACO DE MADERA"
+    assert first["values"]["kind"] == "producto"
+
+
+def test_import_guesses_services_by_their_name(owner: Actor) -> None:
+    content = "Nombre,Precio\nACTA DE NACIMIENTO,35\nActivar OFFICE,250\nLápiz HB,8\n".encode()
+
+    response = testing.import_file(owner, "products", content, confirm=True)
+
+    kinds = [row["values"]["kind"] for row in response.data["rows"]]
+    assert kinds == ["servicio", "servicio", "producto"]
+    act = owner.get("/products/", search="ACTA DE NACIMIENTO").data["results"][0]
+    assert act["is_service"] is True
+    assert act["tracks_inventory"] is False
+
+
+def test_a_service_without_stock_only_asks_for_its_price(owner: Actor) -> None:
+    content = "Código,Producto,Cant.,Total\n900,CURP,0,0\n901,Lápiz HB,0,0\n".encode()
+
+    rows = testing.import_file(owner, "products", content).data["rows"]
+
+    assert [row["action"] for row in rows] == ["failed", "failed"]
+    assert "es un servicio" in rows[0]["message"]
+    assert "sin existencia" in rows[1]["message"]
+
+
+def test_import_applies_the_corrections_of_each_row(owner: Actor) -> None:
+    overrides = {"4": {"price": "15", "kind": "servicio", "category": "Escritura"}}
+
+    response = testing.import_file(
+        owner, "products", ARONIUM_STOCK_CSV, overrides=overrides, confirm=True
+    )
+
+    assert response.status_code == 200, response.data
+    assert [row["action"] for row in response.data["rows"]] == ["created"] * 3
+    folder = _products_by_sku(owner)["802"]
+    assert Decimal(folder["variant"]["price"]) == Decimal("15")
+    assert folder["is_service"] is True
+    assert folder["category_name"] == "Escritura"
+
+
+def test_import_rejects_corrections_of_fields_that_are_not_corrected(owner: Actor) -> None:
+    response = testing.import_file(
+        owner, "products", ARONIUM_STOCK_CSV, overrides={"2": {"quantity": "5"}}
+    )
+
+    assert response.status_code == 422
+    assert response.data["code"] == "columnas_invalidas"

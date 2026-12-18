@@ -4445,6 +4445,16 @@ components:
           format: binary
       required:
       - file
+    ImportChoice:
+      type: object
+      properties:
+        value:
+          type: string
+        name:
+          type: string
+      required:
+      - name
+      - value
     ImportField:
       type: object
       properties:
@@ -4454,7 +4464,27 @@ components:
           type: string
         is_required:
           type: boolean
+        input:
+          allOf:
+          - $ref: '#/components/schemas/InputEnum'
+          description: |-
+            Cómo se corrige en la tabla.
+
+            * `text` - text
+            * `decimal` - decimal
+            * `choice` - choice
+        editable:
+          type: boolean
+          description: Si se puede corregir en la tabla.
+        choices:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImportChoice'
+          description: Opciones de un campo `choice`.
       required:
+      - choices
+      - editable
+      - input
       - is_required
       - key
       - title
@@ -4474,6 +4504,12 @@ components:
           additionalProperties:
             type: string
             nullable: true
+        missing_fields:
+          type: array
+          items:
+            type: string
+          description: Campos obligatorios sin columna; hasta elegirla no se revisa
+            ninguna fila.
         rows:
           type: array
           items:
@@ -4488,6 +4524,7 @@ components:
       - available_fields
       - columns
       - mapping
+      - missing_fields
       - rows
       - totals
     ImportRequestRequest:
@@ -4504,6 +4541,9 @@ components:
           type: boolean
           default: false
           description: 'Sin confirmar solo se revisa: nada se guarda.'
+        overrides:
+          description: 'Correcciones por número de fila, como {"9": {"price": "35"}}.
+            Una cadena vacía quita el dato de la fila.'
       required:
       - file
     ImportRow:
@@ -4519,11 +4559,17 @@ components:
           description: Nombre del registro, para reconocer la fila.
         message:
           type: string
+        values:
+          type: object
+          additionalProperties:
+            type: string
+          description: Lo que se tomó de la fila, ya corregido, por campo.
       required:
       - action
       - message
       - row
       - title
+      - values
     ImportTotals:
       type: object
       properties:
@@ -4537,6 +4583,16 @@ components:
       - created
       - failed
       - updated
+    InputEnum:
+      enum:
+      - text
+      - decimal
+      - choice
+      type: string
+      description: |-
+        * `text` - text
+        * `decimal` - decimal
+        * `choice` - choice
     Invitation:
       type: object
       description: |-
@@ -5444,6 +5500,9 @@ components:
           type: integer
           maximum: 32767
           minimum: -32768
+        is_service:
+          type: boolean
+          description: 'Un servicio, como una copia o un trámite: no lleva inventario.'
         unit_id:
           type: integer
           maximum: 32767
@@ -5763,6 +5822,9 @@ components:
           type: integer
           maximum: 32767
           minimum: -32768
+        is_service:
+          type: boolean
+          description: 'Un servicio, como una copia o un trámite: no lleva inventario.'
         unit_id:
           type: integer
           maximum: 32767
@@ -5824,6 +5886,9 @@ components:
           type: integer
           maximum: 32767
           minimum: -32768
+        is_service:
+          type: boolean
+          description: 'Un servicio, como una copia o un trámite: no lleva inventario.'
         unit_id:
           type: integer
           maximum: 32767
@@ -5864,9 +5929,14 @@ components:
           items:
             type: string
           description: Palabras para armar el nombre de la presentación.
+        is_service:
+          type: boolean
+          description: 'Si el nombre suena a servicio, como «CURP» o «Copia»: no lleva
+            inventario.'
       required:
       - brand
       - category
+      - is_service
       - presentations
     ProductVariant:
       type: object

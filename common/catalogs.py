@@ -43,7 +43,7 @@ class Catalog:
 
 
 CATALOGS: dict[str, Catalog] = {
-    BUSINESS_TYPES: Catalog("tipo_negocio"),
+    BUSINESS_TYPES: Catalog("tipo_negocio", {"service_words": "palabras_servicio"}),
     CURRENCIES: Catalog("moneda", {"symbol": "simbolo", "decimals": "decimales"}),
     TIME_ZONES: Catalog("zona_horaria"),
     PLATFORMS: Catalog("plataforma"),

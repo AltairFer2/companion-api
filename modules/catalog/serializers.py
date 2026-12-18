@@ -5,7 +5,15 @@ from typing import Any
 from rest_framework import serializers
 
 from common.serializers import COMMON_FIELDS, BaseSerializer
-from modules.catalog.models import Brand, Category, Product, Tax, Variant
+from modules.catalog.models import (
+    PRODUCT_TYPE_SERVICE,
+    PRODUCT_TYPE_SIMPLE,
+    Brand,
+    Category,
+    Product,
+    Tax,
+    Variant,
+)
 
 MAX_RATE = 100
 
@@ -50,6 +58,10 @@ class ProductSerializer(BaseSerializer[Product]):
     variants = ProductVariantSerializer(many=True, required=False)
     category_name = serializers.CharField(source="category.name", read_only=True, allow_null=True)
     brand_name = serializers.CharField(source="brand.name", read_only=True, allow_null=True)
+    is_service = serializers.BooleanField(
+        required=False,
+        help_text="Un servicio, como una copia o un trámite: no lleva inventario.",
+    )
 
     class Meta:
         model = Product
@@ -62,6 +74,7 @@ class ProductSerializer(BaseSerializer[Product]):
             "brand",
             "brand_name",
             "product_type_id",
+            "is_service",
             "unit_id",
             "tracks_inventory",
             "image_url",
@@ -71,6 +84,16 @@ class ProductSerializer(BaseSerializer[Product]):
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         attrs = super().validate(attrs)
+        is_service = attrs.pop("is_service", None)
+        if is_service is not None:
+            current = attrs.get(
+                "product_type_id", getattr(self.instance, "product_type_id", PRODUCT_TYPE_SIMPLE)
+            )
+            if is_service:
+                attrs["product_type_id"] = PRODUCT_TYPE_SERVICE
+            elif current == PRODUCT_TYPE_SERVICE:
+                # El catálogo decide si queda simple o con presentaciones.
+                attrs["product_type_id"] = PRODUCT_TYPE_SIMPLE
         if self.instance is None and not attrs.get("variants"):
             raise serializers.ValidationError({"variants": "Indica el precio del producto."})
         return attrs
@@ -119,4 +142,7 @@ class ProductSuggestionSerializer(serializers.Serializer[Any]):
     )
     presentations = serializers.ListField(
         child=serializers.CharField(), help_text="Palabras para armar el nombre de la presentación."
+    )
+    is_service = serializers.BooleanField(
+        help_text="Si el nombre suena a servicio, como «CURP» o «Copia»: no lleva inventario."
     )

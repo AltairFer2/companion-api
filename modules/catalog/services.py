@@ -19,6 +19,8 @@ from common.constants import STATUS_ACTIVE
 from common.errors import DomainError, NotFoundError
 from common.services import BaseService
 from modules.catalog.models import (
+    PRODUCT_TYPE_RECIPE,
+    PRODUCT_TYPE_SERVICE,
     PRODUCT_TYPE_SIMPLE,
     PRODUCT_TYPE_WITH_VARIANTS,
     Brand,
@@ -168,19 +170,21 @@ def _set_product_taxes(product: Product, tax_ids: Iterable[uuid.UUID]) -> None:
 def _validate_variants(product_type_id: int, variants: list[dict[str, Any]]) -> None:
     if not variants:
         raise InvalidVariantsError("Un producto necesita al menos una presentación con su precio.")
-    if product_type_id == PRODUCT_TYPE_WITH_VARIANTS:
-        if any(not (variant.get("name") or "").strip() for variant in variants):
-            raise InvalidVariantsError(
-                "Cuando hay varias presentaciones, cada una necesita su nombre, "
-                "por ejemplo «Profesional» o «Francés»."
-            )
-    elif len(variants) != 1:
-        raise InvalidVariantsError("Un servicio o una receta solo tiene una presentación.")
+    if product_type_id == PRODUCT_TYPE_RECIPE and len(variants) != 1:
+        raise InvalidVariantsError("Una receta solo tiene una presentación.")
+    needs_names = product_type_id == PRODUCT_TYPE_WITH_VARIANTS or len(variants) > 1
+    if needs_names and any(not (variant.get("name") or "").strip() for variant in variants):
+        raise InvalidVariantsError(
+            "Cuando hay varias presentaciones, cada una necesita su nombre, "
+            "por ejemplo «Profesional» o «Francés»."
+        )
 
 
 # El tipo simple o con variantes se deduce de las presentaciones; el servicio y la
 # receta los elige la persona.
 _DERIVED_TYPES = (PRODUCT_TYPE_SIMPLE, PRODUCT_TYPE_WITH_VARIANTS)
+# Tipos cuyas presentaciones no llevan nombre: tienen una sola.
+_UNNAMED_TYPES = (PRODUCT_TYPE_SIMPLE, PRODUCT_TYPE_RECIPE)
 
 
 def _type_for(product_type_id: int, variants: list[dict[str, Any]] | None) -> int:
@@ -223,7 +227,7 @@ def _set_variants(product: Product, variants: list[dict[str, Any]]) -> None:
     kept: set[uuid.UUID] = set()
     for data in variants:
         fields = dict(data)
-        if product.product_type_id != PRODUCT_TYPE_WITH_VARIANTS:
+        if product.product_type_id in _UNNAMED_TYPES:
             fields["name"] = None
         variant_id = fields.pop("id", None)
         variant = existing.get(variant_id) if variant_id else None
@@ -276,6 +280,9 @@ class ProductService(BaseService[Product]):
         fields["product_type_id"] = _type_for(
             fields.get("product_type_id", PRODUCT_TYPE_SIMPLE), variants
         )
+        # Un servicio, como una copia o un trámite, no lleva inventario.
+        if fields["product_type_id"] == PRODUCT_TYPE_SERVICE:
+            fields["tracks_inventory"] = False
         org.ensure_image_url(fields.get("image_url"))
         product = super().create(fields)
         _set_product_taxes(product, default_tax_ids() if tax_ids is None else tax_ids)
@@ -289,11 +296,15 @@ class ProductService(BaseService[Product]):
         fields = dict(changes)
         tax_ids = fields.pop("tax_ids", None)
         variants = fields.pop("variants", None)
-        product_type_id = _type_for(
-            fields.get("product_type_id", instance.product_type_id), variants
-        )
+        # Sin presentaciones nuevas, el tipo se deduce de las que ya tiene.
+        shape = variants
+        if shape is None:
+            shape = list(Variant.objects.filter(product=instance).values("name"))
+        product_type_id = _type_for(fields.get("product_type_id", instance.product_type_id), shape)
         if product_type_id != instance.product_type_id or "product_type_id" in fields:
             fields["product_type_id"] = product_type_id
+        if product_type_id != instance.product_type_id and "tracks_inventory" not in fields:
+            fields["tracks_inventory"] = product_type_id != PRODUCT_TYPE_SERVICE
         if "image_url" in fields:
             org.ensure_image_url(fields["image_url"], current=instance.image_url)
         product = super().update(instance, fields, expected_version=expected_version)
@@ -399,6 +410,22 @@ def product_words(text: str) -> set[str]:
     }
 
 
+def keyword_hits(words: set[str], keywords: str) -> int:
+    """Cuántas palabras clave están en el nombre. Una frase «corte+vidrio» cuenta
+    solo si trae todas sus palabras."""
+    phrases = (product_words(token.replace("+", " ")) for token in keywords.split())
+    return sum(1 for phrase in phrases if phrase and phrase <= words)
+
+
+def looks_like_a_service(name: str) -> bool:
+    """Si el nombre suena a servicio: «Acta de nacimiento», «CURP», «Duplicado de
+    llave». Se usan las palabras de todos los giros."""
+    words = product_words(name)
+    return any(
+        keyword_hits(words, row["service_words"]) for row in catalogs.rows(catalogs.BUSINESS_TYPES)
+    )
+
+
 @dataclass(frozen=True)
 class ProductSuggestion:
     """Lo que se propone mientras se captura un producto. Nada se guarda solo."""
@@ -406,6 +433,7 @@ class ProductSuggestion:
     category_id: uuid.UUID | None
     brand_id: uuid.UUID | None
     presentations: tuple[str, ...]
+    is_service: bool
 
 
 def _suggested_category(words: set[str], own_names: set[str]) -> dict[str, Any] | None:
@@ -414,7 +442,7 @@ def _suggested_category(words: set[str], own_names: set[str]) -> dict[str, Any] 
     for row in catalogs.rows(catalogs.SUGGESTED_CATEGORIES):
         if row["name"].casefold() not in own_names:
             continue
-        hits = len(words & product_words(row["keywords"]))
+        hits = keyword_hits(words, row["keywords"])
         if hits and (best is None or hits > best[0]):
             best = (hits, row)
     return best[1] if best else None
@@ -471,11 +499,34 @@ def suggest_for_product(name: str, category_id: uuid.UUID | None) -> ProductSugg
         None,
     )
     return ProductSuggestion(
-        category_id=suggested_category, brand_id=brand, presentations=presentations
+        category_id=suggested_category,
+        brand_id=brand,
+        presentations=presentations,
+        is_service=looks_like_a_service(name),
     )
 
 
 # --- Importación de productos desde otro sistema -----------------------------------
+
+KIND_PRODUCT = "producto"
+KIND_SERVICE = "servicio"
+# Lo que otros sistemas escriben para decir que algo es un servicio.
+_SERVICE_ANSWERS = frozenset({"servicio", "service", "si", "s", "yes", "true", "1", "x"})
+
+
+def _category_choices() -> list[tuple[str, str]]:
+    return [
+        (name, name) for name in Category.objects.order_by("name").values_list("name", flat=True)
+    ]
+
+
+def _brand_choices() -> list[tuple[str, str]]:
+    return [(name, name) for name in Brand.objects.order_by("name").values_list("name", flat=True)]
+
+
+def _kind_choices() -> list[tuple[str, str]]:
+    return [(KIND_PRODUCT, "Producto"), (KIND_SERVICE, "Servicio")]
+
 
 PRODUCT_IMPORT_FIELDS = (
     imports.ImportField(
@@ -493,6 +544,13 @@ PRODUCT_IMPORT_FIELDS = (
         required=True,
     ),
     imports.ImportField(
+        "kind",
+        "Producto o servicio",
+        ("tipo", "tipo de producto", "es servicio", "clase"),
+        input=imports.INPUT_CHOICE,
+        choices=_kind_choices,
+    ),
+    imports.ImportField(
         "sku", "SKU", ("codigo", "clave", "code", "codigo interno", "clave interna", "plu")
     ),
     imports.ImportField(
@@ -502,8 +560,16 @@ PRODUCT_IMPORT_FIELDS = (
         "category",
         "Categoría",
         ("departamento", "depto", "grupo", "group", "category", "familia", "linea"),
+        input=imports.INPUT_CHOICE,
+        choices=_category_choices,
     ),
-    imports.ImportField("brand", "Marca", ("brand", "fabricante")),
+    imports.ImportField(
+        "brand",
+        "Marca",
+        ("brand", "fabricante"),
+        input=imports.INPUT_CHOICE,
+        choices=_brand_choices,
+    ),
     imports.ImportField(
         "cost",
         "Costo",
@@ -515,7 +581,10 @@ PRODUCT_IMPORT_FIELDS = (
             "cost",
             "costo unitario",
             "ultimo costo",
+            "cost price",
+            "precio de costo",
         ),
+        input=imports.INPUT_DECIMAL,
     ),
     imports.ImportField(
         "price",
@@ -531,7 +600,23 @@ PRODUCT_IMPORT_FIELDS = (
             "pvp",
             "precio menudeo",
         ),
-        required=True,
+        input=imports.INPUT_DECIMAL,
+    ),
+    # Un reporte de existencias trae el valor de venta de todas las piezas y no
+    # el precio de cada una: con los dos se calcula (Total ÷ Cantidad).
+    imports.ImportField(
+        "quantity",
+        "Cantidad",
+        ("cant", "existencia", "existencias", "stock", "qty", "quantity"),
+        input=imports.INPUT_DECIMAL,
+        editable=False,
+    ),
+    imports.ImportField(
+        "sales_total",
+        "Total de venta (de esa cantidad)",
+        ("total", "importe total", "valor de venta", "total venta"),
+        input=imports.INPUT_DECIMAL,
+        editable=False,
     ),
     imports.ImportField(
         "description", "Descripción", ("descripcion larga", "detalle", "notas", "description")
@@ -570,11 +655,63 @@ def find_imported_product(values: Mapping[str, str]) -> Product | None:
     return product
 
 
+CENTS = Decimal("0.01")
+
+
+def _is_service(values: Mapping[str, str]) -> bool:
+    return imports.normalize(values.get("kind", "")) in _SERVICE_ANSWERS
+
+
+def prepare_imported_product(values: dict[str, str], product: Product | None) -> dict[str, str]:
+    """Dice si la fila es un producto o un servicio cuando el archivo no lo dice: el
+    que ya existe conserva el suyo y el nuevo se adivina por su nombre."""
+    if "kind" in values:
+        return values
+    if product is not None:
+        service = product.is_service
+    else:
+        service = looks_like_a_service(values.get("name", ""))
+    return {**values, "kind": KIND_SERVICE if service else KIND_PRODUCT}
+
+
+# Sin existencia el reporte no dice a cuánto se vende. Un servicio nunca la tiene,
+# así que solo se le pide su precio.
+_NO_STOCK_PRICE = {
+    False: "sin existencia no se puede calcular (Total ÷ Cantidad). Escríbelo en la fila.",
+    True: "es un servicio y el archivo no trae su precio. Escríbelo en la fila.",
+}
+
+
+def _price_from_total(values: Mapping[str, str]) -> str | None:
+    """El precio de una pieza a partir del total de venta y la cantidad del reporte."""
+    if "sales_total" not in values or "quantity" not in values:
+        return None
+    try:
+        total = Decimal(imports.parse_number(values["sales_total"]))
+        quantity = Decimal(imports.parse_number(values["quantity"]))
+    except ArithmeticError:
+        raise ValidationError({"price": "El total o la cantidad no son números."}) from None
+    if quantity == 0:
+        raise ValidationError({"price": _NO_STOCK_PRICE[_is_service(values)]})
+    return str((total / quantity).quantize(CENTS))
+
+
+def _imported_prices(values: Mapping[str, str]) -> dict[str, str]:
+    prices = {key: imports.parse_number(values[key]) for key in ("price", "cost") if key in values}
+    if "price" not in prices:
+        derived = _price_from_total(values)
+        if derived is not None:
+            prices["price"] = derived
+    return prices
+
+
 def _imported_variants(values: Mapping[str, str], product: Product | None) -> list[dict[str, Any]]:
     """Las variantes que se envían: la nueva, o las de siempre con la que cambió."""
-    prices = {key: imports.parse_number(values[key]) for key in ("price", "cost") if key in values}
+    prices = _imported_prices(values)
     sku = _imported_sku(values)
     if product is None:
+        if "price" not in prices:
+            raise ValidationError({"price": "falta. Corrígelo en la fila."})
         return [{"sku": sku, **prices}]
     current = list(
         Variant.objects.filter(product=product).values("id", "name", "sku", "price", "cost")
@@ -604,6 +741,8 @@ def imported_product_payload(values: Mapping[str, str], product: Product | None)
         payload["category"] = _named(Category, "category", values["category"]).pk
     if "brand" in values:
         payload["brand"] = _named(Brand, "brand", values["brand"]).pk
+    if "kind" in values:
+        payload["is_service"] = _is_service(values)
     return payload
 
 
@@ -611,4 +750,5 @@ PRODUCT_IMPORTER = imports.Importer[Product](
     fields=PRODUCT_IMPORT_FIELDS,
     find_existing=find_imported_product,
     to_payload=imported_product_payload,
+    prepare=prepare_imported_product,
 )

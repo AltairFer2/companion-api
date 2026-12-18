@@ -117,8 +117,8 @@ def test_guess_by_content_when_the_title_is_longer() -> None:
 def test_chosen_mapping_must_name_real_columns_and_required_fields() -> None:
     columns = ["Artículo", "Importe"]
 
-    with pytest.raises(imports.ImportMappingError, match="Nombre"):
-        imports.resolve_mapping(columns, FIELDS, None)
+    guessed = imports.resolve_mapping(columns, FIELDS, None)
+    assert imports.missing_fields(FIELDS, guessed) == ["name"]
     with pytest.raises(imports.ImportMappingError, match="Otra"):
         imports.resolve_mapping(columns, FIELDS, {"name": "Otra"})
     with pytest.raises(imports.ImportMappingError, match="desconocidos"):
@@ -127,3 +127,4 @@ def test_chosen_mapping_must_name_real_columns_and_required_fields() -> None:
     chosen = imports.resolve_mapping(columns, FIELDS, {"name": "Artículo", "price": "Importe"})
     assert chosen["name"] == "Artículo"
     assert chosen["sku"] is None
+    assert imports.missing_fields(FIELDS, chosen) == []
