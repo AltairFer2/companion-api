@@ -15,7 +15,7 @@ from rest_framework.exceptions import PermissionDenied
 from common import imports
 from common.errors import NotFoundError
 from common.services import BaseService
-from modules.customers.models import Customer
+from modules.customers.models import Customer, CustomerContact
 from modules.customers.permissions import CONFIGURE_CREDIT
 
 SENSITIVE_FIELDS = ("phone", "email")
@@ -51,7 +51,7 @@ class CustomerService(BaseService[Customer]):
 
 def with_phone(queryset: QuerySet[Customer], phone: str) -> QuerySet[Customer]:
     """Clientes con ese teléfono exacto. Se compara por huella, sin descifrar."""
-    return queryset.filter(phone_fingerprint=Customer.phone.fingerprint_of(phone))
+    return queryset.filter(contact__phone_fingerprint=CustomerContact.phone.fingerprint_of(phone))
 
 
 def ensure_customer(customer_id: uuid.UUID) -> None:

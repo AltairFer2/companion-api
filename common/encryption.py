@@ -193,6 +193,19 @@ def column_of(model: type[models.Model], field_name: str) -> str:
 # --- Campo cifrado de un modelo ----------------------------------------------
 
 
+def _binding_table(model: type[models.Model]) -> str:
+    """La tabla a la que se atan los datos cifrados de `model`."""
+    owner: str | None = getattr(model, "encryption_owner_table", None)
+    return owner or str(model._meta.db_table)
+
+
+def _binding(instance: models.Model) -> tuple[str, uuid.UUID]:
+    """Tabla y registro a los que se ata un dato cifrado de `instance`."""
+    field: str = getattr(instance, "encryption_owner_field", "pk")
+    record_id: uuid.UUID = getattr(instance, field)
+    return _binding_table(type(instance)), record_id
+
+
 class EncryptedText:
     """Dato sensible de un modelo.
 
@@ -249,12 +262,13 @@ class EncryptedText:
         sealed = getattr(instance, self.storage)
         if sealed is None:
             return None
+        table, record_id = _binding(instance)
         plaintext = decrypt(
             bytes(sealed),
             key_id=instance.encryption_key_id,  # type: ignore[attr-defined]
-            table=instance._meta.db_table,
+            table=table,
             column=self._column(instance, self.storage),
-            record_id=instance.pk,
+            record_id=record_id,
         )
         instance.__dict__[self._cache] = plaintext
         return plaintext
@@ -267,9 +281,8 @@ class EncryptedText:
         """Huella de `value` para buscar por igualdad: `filter(phone_fingerprint=...)`."""
         if self.model is None or self.fingerprint_storage is None:
             raise TypeError(f"El dato cifrado '{self.name}' no tiene huella de búsqueda.")
-        meta = self.model._meta
         column = column_of(self.model, self.fingerprint_storage)
-        return fingerprint(self.normalize(value), table=meta.db_table, column=column)
+        return fingerprint(self.normalize(value), table=_binding_table(self.model), column=column)
 
     def seal(self, instance: models.Model, key: EncryptionKey) -> None:
         """Vuelve a cifrar el dato de `instance` con `key`."""
@@ -277,15 +290,16 @@ class EncryptedText:
         if plaintext is None:
             setattr(instance, self.storage, None)
         else:
+            table, record_id = _binding(instance)
             setattr(
                 instance,
                 self.storage,
                 encrypt(
                     plaintext,
                     key=key,
-                    table=instance._meta.db_table,
+                    table=table,
                     column=self._column(instance, self.storage),
-                    record_id=instance.pk,
+                    record_id=record_id,
                 ),
             )
         if self.fingerprint_storage is not None:
@@ -311,6 +325,12 @@ class EncryptedModelMixin(models.Model):
     """
 
     encryption_key_id = models.UUIDField(db_column="id_llave_cifrado_fk", null=True, editable=False)
+
+    # A qué registro se ata cada dato cifrado: por omisión, a la propia fila. Un
+    # modelo que guarda lo sensible de otro, como el contacto de un cliente, lo ata
+    # a su dueño: la tabla del dueño y el campo que lleva su llave.
+    encryption_owner_table: ClassVar[str | None] = None
+    encryption_owner_field: ClassVar[str] = "pk"
 
     _encrypted_texts: ClassVar[list[EncryptedText]]
 

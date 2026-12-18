@@ -31,16 +31,17 @@ def test_phone_and_email_are_never_stored_in_clear(owner: Actor) -> None:
     with acting_as(owner.tenant_id), connection.cursor() as cursor:
         cursor.execute(
             "SELECT telefono_cifrado, correo_cifrado, telefono_huella, id_llave_cifrado_fk "
-            "FROM ope.ope_cliente WHERE id_cliente_pk = %s",
+            "FROM ope.ope_cliente_contacto WHERE id_cliente_fk = %s",
             [customer["id"]],
         )
         phone, email, fingerprint, key_id = cursor.fetchone()
         cursor.execute(
             "SELECT valores::text FROM aud.aud_bitacora "
-            "WHERE tabla = 'ope_cliente' AND id_registro = %s",
-            [customer["id"]],
+            "WHERE tabla IN ('ope_cliente', 'ope_cliente_contacto') "
+            "AND valores ->> 'id_cliente_fk' = %s OR id_registro = %s",
+            [customer["id"], customer["id"]],
         )
-        logged = cursor.fetchone()[0]
+        logged = " ".join(row[0] for row in cursor.fetchall())
 
     assert b"5512345678" not in bytes(phone)
     assert b"ana@example.com" not in bytes(email)

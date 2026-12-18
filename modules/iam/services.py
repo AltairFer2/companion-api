@@ -41,6 +41,7 @@ from modules.iam import tokens
 from modules.iam.firebase import FirebaseIdentity
 from modules.iam.models import (
     Device,
+    DeviceCredential,
     Identity,
     Invitation,
     Membership,
@@ -409,7 +410,7 @@ def _choose_membership(
 def _verify_device(device_id: uuid.UUID, credential: str) -> Device:
     """El dispositivo activo del negocio de la transacción con esa credencial."""
     device: Device | None = Device.objects.filter(
-        pk=device_id, credential_hash=tokens.hash_secret(credential)
+        pk=device_id, credential__credential_hash=tokens.hash_secret(credential)
     ).first()
     if device is None:
         raise AuthenticationFailed("El dispositivo no está enrolado o fue revocado.")
@@ -425,12 +426,10 @@ class DeviceService(BaseService[Device]):
         org.ensure_branch(data["branch_id"])
         credential = tokens.new_secret()
         device = super().create(
-            {
-                **data,
-                "credential_hash": tokens.hash_secret(credential),
-                "enrolled_by_id": tenancy.current().user_id,
-                "enrolled_at": timezone.now(),
-            }
+            {**data, "enrolled_by_id": tenancy.current().user_id, "enrolled_at": timezone.now()}
+        )
+        DeviceCredential.objects.create(
+            device=device, credential_hash=tokens.hash_secret(credential)
         )
         device.plain_credential = credential
         return device

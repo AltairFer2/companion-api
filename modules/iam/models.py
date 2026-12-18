@@ -169,7 +169,6 @@ class Device(TenantModel):
     name = models.CharField(db_column="nombre", max_length=100)
     platform_id = models.SmallIntegerField(db_column="id_plataforma_fk")
     series = models.CharField(db_column="serie", max_length=10)
-    credential_hash = models.CharField(db_column="hash_credencial", max_length=64, editable=False)
     enrolled_by = models.ForeignKey(
         User, on_delete=models.DO_NOTHING, db_column="id_usuario_enrola_fk", related_name="+"
     )
@@ -179,6 +178,23 @@ class Device(TenantModel):
     class Meta(TenantModel.Meta):
         db_table = "sis_dispositivo"
         ordering = ("name",)
+
+
+class DeviceCredential(TenantModel):
+    """Hash de la credencial de un dispositivo. Tabla aparte porque el dispositivo
+    baja a los dispositivos y un hash nunca debe bajar."""
+
+    id = primary_key("dispositivo_credencial")
+    device = models.OneToOneField(
+        Device,
+        on_delete=models.DO_NOTHING,
+        db_column="id_dispositivo_fk",
+        related_name="credential",
+    )
+    credential_hash = models.CharField(db_column="hash_credencial", max_length=64, editable=False)
+
+    class Meta(TenantModel.Meta):
+        db_table = "sis_dispositivo_credencial"
 
 
 class Session(TenantModel):

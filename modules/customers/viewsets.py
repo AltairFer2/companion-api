@@ -15,7 +15,8 @@ PHONE_PARAM = "phone"
 class CustomerViewSet(ResourceViewSet[Customer]):
     """Clientes. Se buscan por nombre (`search`) o por tel茅fono exacto (`phone`)."""
 
-    queryset = Customer.all_objects.all()
+    # El contacto viene junto: el teléfono y el correo salen en cada cliente.
+    queryset = Customer.all_objects.select_related("contact")
     serializer_class = CustomerSerializer
     service_class = services.CustomerService
     permission_module = MODULE_KEY
@@ -24,6 +25,7 @@ class CustomerViewSet(ResourceViewSet[Customer]):
     search_fields = ("name",)
     ordering_fields = ("name", "created_at")
     importer = services.CUSTOMER_IMPORTER
+    syncable = True
 
     def get_queryset(self) -> QuerySet[Customer]:
         queryset = super().get_queryset()

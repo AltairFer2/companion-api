@@ -213,7 +213,8 @@ def test_the_device_credential_is_shown_only_once(owner: Actor) -> None:
     assert owner.get(f"/devices/{device['id']}/").data["credential"] is None
     with connection.cursor() as cursor:
         cursor.execute(
-            "SELECT hash_credencial FROM sis.sis_dispositivo WHERE id_dispositivo_pk = %s",
+            "SELECT hash_credencial FROM sis.sis_dispositivo_credencial "
+            "WHERE id_dispositivo_fk = %s",
             [device["id"]],
         )
         assert device["credential"] not in str(cursor.fetchone()[0])
