@@ -12,7 +12,7 @@ Prueba de extremo a extremo en Chrome, con la app en `dev` (`npm run web`), la A
 2. Se detienen PowerSync y la API. La app muestra el aviso «Sin conexión» y se confirma con «Seguir trabajando».
 3. Sin conexión se edita el nombre del producto y se guarda: el cambio entra a la cola local y la lista lo muestra.
 4. Se levantan PowerSync y la API. La app sube la cola sola.
-5. En el servidor el producto tiene el nombre nuevo y su `version` subió **una sola vez** (de 4 a 5). La app intentó subir dos veces (la primera con la API todavía caída) con la **misma llave**, y quedó una sola llave de idempotencia.
+5. En el servidor el producto tiene el nombre nuevo y su `version` subió **una sola vez** (de 4 a 5). La app intentó subir dos veces: la primera con la API todavía caída, sin llegar al servidor, y la segunda con la **misma llave**. En el servidor quedó una sola llave de idempotencia.
 
 Lo que hizo falta en la app para web:
 
@@ -43,10 +43,32 @@ El arreglo: una base por persona y negocio (`companion_dev_<negocio>_<persona>.d
 
 El cambio de negocio en la misma pestaña, con una operación pendiente en la base anterior, se comprobó solo con pruebas automáticas de la app (en `dev` ninguna cuenta de prueba pertenece a dos negocios): desde el cambio la base anterior no se muestra, no pide token ni sube su cola con la sesión del otro negocio, ni siquiera si una subida viajaba durante el cambio; al volver, la operación sube una vez. Con el catálogo y los proveedores reales de la app, la lista de productos del negocio anterior que quedaba en caché ya no aparece en ningún dibujo de la pantalla del negocio nuevo.
 
-## Android: sin comprobar
+## Android: comprobado el 2026-12-20
 
-Falta la compilación de desarrollo: `op-sqlite` es un módulo nativo y no corre en Expo Go. También falta el inicio de sesión con Google en Android (subfase 3.3 de la app). Cuando exista:
+Prueba de extremo a extremo en un teléfono físico (HONOR, Android, 360 dp), con la compilación de desarrollo instalada (`op-sqlite` es un módulo nativo y no corre en Expo Go), la app en `dev` servida por Metro, la API en el puerto 8010, PowerSync en el 8080 y el emulador de Firebase. El teléfono llega al equipo con `adb reverse` de los puertos 8081 (Metro), 8010, 8080 y 9099: así `localhost` y la dirección de PowerSync que trae el token (`http://127.0.0.1:8080`) sirven dentro del teléfono sin cambiar la API.
 
-- El emulador llama `localhost` a sí mismo. El token de sincronización trae la dirección de PowerSync que fija `COMPANION_POWERSYNC_URL` (`http://127.0.0.1:8080`); con `adb reverse tcp:8080 tcp:8080` y `adb reverse tcp:8010 tcp:8010` esa dirección también sirve dentro del emulador, sin cambiar la API.
-- Se repite la misma prueba: cortar, editar, reconectar y revisar `version` y llaves en el servidor.
-- El resumen de permisos sin conexión (subfase 5.6 de la app) y el cifrado con SQLCipher (ADR 0005) se comprueban ahí.
+1. Se entra con la Propietaria de prueba (el Almacenista no puede editar productos) y se abre «PRUEBA FORMULARIO FASE 4». En la API: producto en `version` 1 y su presentación con precio 32.75 y `version` 2.
+2. Se corta solo el acceso del teléfono a la API y a PowerSync, sin detenerlas: se quitan los `adb reverse` de 8010 y 8080 y se dejan Metro y el emulador. La app muestra el aviso «Sin conexión» y se confirma con «Seguir trabajando».
+3. Sin conexión se cambia el precio a 41.20 y se guarda. El detalle muestra el precio nuevo. En la base del teléfono, la cola (`ps_crud`) tiene una transacción con el cambio del producto, que lleva la `version` 1 que conocía, y el de la presentación. La API no recibe nada y sigue con 32.75.
+4. Se vuelven a abrir 8010 y 8080. La app sube la cola sola: **una sola** petición a `/sync/upload/`, aceptada y sin aviso.
+5. En el servidor el mismo producto, sin duplicados: la presentación queda con precio 41.20 y su `version` sube **una sola vez** (de 2 a 3), con **una sola llave** de idempotencia nueva. El producto sigue en `version` 1 porque solo cambió su presentación. La cola del teléfono queda vacía y la `version` 3 baja al teléfono.
+
+Lo que se aprendió en Android:
+
+- **Quitar un `adb reverse` no corta las conexiones que ya estaban abiertas.** El flujo de PowerSync y la conexión a la API siguieron vivos a través de adb y la app no se enteró del corte. Hubo que reiniciar el servidor de adb (`adb kill-server`) y volver a abrir solo los puertos que debían seguir (8081 y 9099).
+- Durante el corte la conexión al equipo se rechaza al instante, así que ningún intento de subida llegó a la API. Al reconectar hubo un solo envío, sin reintentos (ver «Qué cubre cada prueba sobre los duplicados»).
+- En `dev`, con «JS Dev Mode» encendido, el recuadro de avisos de Expo tapa la parte baja de la pantalla. Para las capturas se apagó y después se volvió a encender.
+- La base local se puede revisar en la compilación de desarrollo con `adb exec-out run-as com.mitsu.companion cat databases/<base>`, copiando también los archivos `-wal` y `-shm`.
+
+## Qué cubre cada prueba sobre los duplicados
+
+Las tres pruebas comprueban cosas distintas, y ninguna de las dos en dispositivos hizo que el servidor recibiera la misma operación dos veces:
+
+- **Android (2026-12-20): subida única.** Al reconectar llegó una sola petición a `/sync/upload/`, se creó una sola llave nueva y la `version` subió una vez. No hubo reenvío, así que esta prueba no puso a prueba la deduplicación del servidor.
+- **Web (2026-12-18): la llave se reutiliza en el reintento.** La app hizo dos intentos con la misma llave; el primero no llegó al servidor porque la API estaba caída. Comprueba que la app conserva la llave entre intentos y que la operación se aplicó una vez.
+- **API (pruebas automáticas): deduplicación.** En `modules/sync/tests/test_sync.py`, `test_a_change_made_offline_is_saved_once_even_if_resent` sube la misma operación dos veces: las dos se aceptan, el registro se guarda una sola vez y la llave queda con su origen. `test_a_reused_key_with_other_data_is_rejected` rechaza una llave ya usada con otros datos (`llave_idempotencia_reutilizada`). Las dos pasan (corridas de nuevo el 2026-12-20).
+
+## Pendiente en Android
+
+- El resumen de permisos sin conexión (subfase 5.6 de la app), sin implementar: hoy el teléfono solo guarda el token de renovación en el almacén seguro, y el resumen llega de la API al abrir la sesión. Con la sesión abierta la app trabaja sin conexión; abrirla sin conexión no está cubierto ni se ha comprobado.
+- El cifrado con SQLCipher (subfase 5.7 de la app). El ADR 0005 sigue como propuesta.
