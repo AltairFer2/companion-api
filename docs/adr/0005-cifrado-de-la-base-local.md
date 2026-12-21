@@ -464,6 +464,36 @@ Lo que dicen la documentación oficial y los paquetes instalados (`@powersync/re
   - No se guardó nada en el servidor. Al cerrar la sesión de prueba se borraron su base y su llave. Las dos bases de la prueba de formato, en `cifrada2`, quedaron idénticas.
 - El detalle está en la bitácora del README de companion-app.
 
+**Rendimiento con APK no depurables y un catálogo de 1 000 productos (2026-12-21):**
+
+- **Qué se comparó.** Dos APK aislados del commit `9bb1783` de companion-app, hechos en la copia c57 con su `src/`, `app/` y `package-lock.json` idénticos a ese commit: release, **no depurables** (`debuggable false`; `aapt2` no reporta `application-debuggable`), solo arm64-v8a y con la misma configuración de compilación. Entre una y otra solo cambian `"op-sqlite": { "sqlcipher": true }` y `EXPO_PUBLIC_LOCAL_DB_ENCRYPTION=sqlcipher`, más el paquete y la etiqueta, para instalarlas juntas en la tablet sin tocar `cifrada2` ni `reconexion`:
+  - **Cifrada** (SQLCipher con llave cruda, la que el código crea para una base nueva): `app-release-m57cifrada-57w-2026-12-21.apk`, paquete `com.mitsu.companion.m57cifrada`, 40 118 041 bytes, SHA-256 `79892795b548e976c0770d608015170c4bf8431e9bb444a325ef504724b699b5`.
+  - **En claro:** `app-release-m57clara-57w-2026-12-21.apk`, paquete `com.mitsu.companion.m57clara`, 35 055 313 bytes, SHA-256 `12ad5d12d06c0483703338bfbac7580e081133a91e45a10877c55e789b4a2e15`.
+- **Tamaño.** La cifrada pesa 5 062 728 bytes más (+14,4 %), la misma diferencia que entre las compilaciones depurables. Sale de `libcrypto.so` (4 978 952 bytes, que la variante en claro no trae) y de `libop-sqlite.so` (1 676 536 frente a 1 601 064). El resto del contenido coincide en nombres y tamaños, salvo el manifiesto (el nombre del paquete); el JS pesa lo mismo en las dos (5 241 964 bytes) y difiere por la variable.
+- **Datos.** El mismo negocio ficticio de `dev` (Papelería Josué, `prueba@example.com`). A sus 18 productos se sumaron 982 ficticios, «PRUEBA VOLUMEN 0001» a «0982», creados por la API con una a tres presentaciones cada uno. Volumen real: **1 000 productos activos, 1 982 presentaciones**, 1 000 impuestos de producto, 14 categorías y 25 marcas; 4 302 filas activas en las reglas de sincronización (274 de catálogos y 4 028 del negocio; ventas, 0). En cada primera descarga PowerSync registró 4 344 operaciones (4 343 altas y 1 baja) y 3,30 MB de datos, 346 kB comprimidos. Los 982 productos siguen activos en `dev`.
+- **Cómo se midió.** El código es el del repositorio, sin marcas de tiempo, y un APK no depurable no deja leer su carpeta. Por eso los tiempos salen de una grabación de la pantalla (`screenrecord`), leída cuadro por cuadro con ffmpeg. **Todos son aproximados:** un instante es el primer cuadro en que algo se ve, la resolución es la separación entre cuadros (unos 17 a 50 ms mientras la pantalla cambia) y la grabación corre igual en las dos variantes. El recorrido lo hace un guion con los mismos toques y las mismas esperas; las variantes se intercalaron, alternando cuál iba primero. Diez muestras por variante en cada medición, más una de calentamiento que no cuenta.
+  - **Primera sincronización.** Datos borrados (`pm clear`: base y llave nuevas en cada muestra), abrir la app, tocar «Continuar con Google» y entrar de inmediato a la lista de productos, que aparece vacía («0 en total»). Se mide desde que el botón de acceso reacciona hasta que aparecen las categorías (el primer dato sincronizado que se ve) y hasta que aparecen los mosaicos con «1000 en total». Incluye la entrada con el emulador de Firebase, crear la llave y la base, pedir el token, y bajar y guardar las 4 344 operaciones: no es el tiempo de la descarga sola. En las 20 muestras la lista vacía llevaba al menos 1,0 s en pantalla cuando llegaron los datos, así que la navegación no limita la medida.
+  - **Arranque en frío.** Con la sesión abierta y los datos ya en la tablet: cerrar la app a la fuerza, abrirla y tocar «Productos» a los 8 s. Se mide desde el primer cuadro en que la app cubre el escritorio hasta Inicio completo (Inicio solo se pinta con la llave leída y la base abierta) y desde que la tarjeta reacciona al toque hasta los mosaicos. La suma deja fuera la espera fija entre los dos tramos.
+- **Resultados** (milisegundos; mediana y rango de 10 muestras):
+
+| Medición | Cifrada | En claro | Diferencia |
+| --- | --- | --- | --- |
+| Primera sincronización: acceso → categorías en la lista | 3268 (3130–3743) | 3169 (2906–3570) | +99 (+3 %) |
+| Primera sincronización: acceso → productos en pantalla | 3911 (3742–4375) | 3788 (3510–4154) | +123 (+3 %) |
+| Primera sincronización: de las categorías a los productos | 632 (518–682) | 617 (567–635) | +15 |
+| Primera sincronización: acceso → Inicio (crea la llave y la base) | 1530 (1420–1714) | 1471 (1371–1649) | +59 |
+| Arranque en frío: app visible → Inicio completo | 2539 (2477–2740) | 2521 (2387–2570) | +18 |
+| Arranque en frío: toque en «Productos» → productos en pantalla | 1182 (1116–1221) | 1123 (1093–1147) | +59 (+5 %) |
+| Arranque en frío: suma de los dos tramos | 3721 (3624–3921) | 3624 (3519–3701) | +97 (+3 %) |
+
+- **Lectura.**
+  - Con la llave cruda y 1 000 productos, el cifrado cuesta alrededor de 0,1 s tanto en la primera sincronización como en el arranque en frío hasta ver los productos (+3 %). Los rangos de las dos variantes se enciman en todas las filas, y las diferencias de menos de 50 ms no se distinguen con este método.
+  - Abrir la base ya no cuesta 1,5 s: llegar a Inicio tarda lo mismo en las dos (+18 ms), frente a los +1,5 s de la medición anterior con la llave como contraseña.
+  - La lista de 1 000 productos tarda algo más de un segundo en pintarse tras el toque, cifrada o no; de ese tiempo, unos 0,6 a 0,7 s pasan con «Cargando…» en pantalla cuando ya se ven las categorías. No depende del cifrado.
+- **Límites.** Una sola tablet, por USB con `adb reverse` y los servicios en la misma PC: no hay latencia de red real. Al no ser depurables no se comprobó en el dispositivo que la base de la variante cifrada esté cifrada: se apoya en que su APK trae SQLCipher y OpenSSL y en que es la misma receta de las compilaciones 57r y 57v, donde sí se leyó. No se midió la memoria ni la batería.
+- **Una primera tanda de sincronización se descartó** por el entorno, no por la app: el PostgreSQL de `dev` (50 conexiones) se llenó con 43 conexiones inactivas del servidor de desarrollo de la API, que respondió 500 y obligó a la app a reintentar a los 10 s en las dos variantes. Se reinició solo ese servidor con `COMPANION_BD_SEGUNDOS_CONEXION=0` y la tanda se repitió completa, sin errores. El código no cambió.
+- Al terminar se cerró la sesión de prueba en las dos apps, que siguen instaladas. Las dos bases de la prueba de formato, en `cifrada2`, quedaron idénticas (SHA-256). La instalación principal no se tocó y el cifrado sigue apagado por defecto.
+
 ## Propuesta
 
 ### Android: llave del dispositivo en el almacén seguro
@@ -475,11 +505,98 @@ Lo que dicen la documentación oficial y los paquetes instalados (`@powersync/re
 
 ### Android: paso de la base actual a una cifrada sin perder la cola
 
-Hoy cada persona en cada negocio tiene `companion_<entorno>_<negocio>_<persona>.db` en claro, con su cola de cambios sin subir (`ps_crud`). Ni SQLCipher ni PowerSync cifran una base que ya existe: la base cifrada es otro archivo, con otro nombre. La propuesta, en este orden:
+**Revisada el 2026-12-21** contra el código de `9bb1783` y con una sonda del punto de control (abajo). Sigue siendo una propuesta: no está implementada, no se migró ninguna base y no queda autorizada mientras falte la prueba del final de este apartado.
 
-1. **Con cambios pendientes:** se mantiene la base en claro de esa persona y negocio. Su cola se sube por el flujo habitual al reconectar. Confirma los rechazos antes de continuar, porque una cola vacía por sí sola no demuestra que el servidor aceptó todas las operaciones.
-2. **Al quedar la cola vacía:** espera a que termine cualquier subida en curso y detén las escrituras y la sincronización de la base en claro. Comprueba de nuevo que la cola esté vacía. Abre la base cifrada con su llave y espera a que PowerSync termine su descarga inicial. Verifica que la base cifrada se pueda reabrir con su llave y que corresponda a la misma persona, negocio y entorno.
-3. **Cambio de base:** usa la base cifrada después de registrarla como lista. Retira la base en claro y sus archivos auxiliares cuando el cambio esté confirmado. Si se interrumpe antes de ese punto, la base original sigue disponible y la cola conserva su estado. Al reintentar, el proceso comprueba cuál de las dos bases quedó activa antes de habilitar escrituras.
+Hoy cada persona en cada negocio tiene `companion_<entorno>_<negocio>_<persona>.db` en claro, con su cola de cambios sin subir (`ps_crud`). Ni SQLCipher ni PowerSync cifran una base que ya existe: la base cifrada es otro archivo, con otro nombre. El código actual no hace este paso: con el cifrado activo, una base nueva nace cifrada con el nombre de siempre y un archivo en claro que ya existe se sigue usando en claro.
+
+La propuesta se limita al flujo con conexión. Sin conexión, la app sigue con la base en claro y lo intenta en otra apertura. Usa tres piezas por persona y negocio: la base en claro de hoy; la base cifrada, con otro nombre y su propia llave; y una **marca** en SecureStore con dos valores, `preparando` y `cifrada`. Una base que nació cifrada, como las de hoy, no tiene marca ni la necesita.
+
+**Secuencia.** Corre al abrir, antes de entregar una base a las pantallas: mientras dura, nadie escribe.
+
+1. **Subir la cola de la base en claro** por el flujo habitual. Cada rechazo queda anotado en el dispositivo antes de completar su transacción, porque una cola vacía por sí sola no demuestra que el servidor aceptó todas las operaciones; hoy un rechazo solo deja un aviso pasajero. Con rechazos sin confirmar, la app entrega la base en claro con su aviso y el paso sigue en otra apertura.
+2. **Detener la base en claro.** Solo con la cola vacía y sin subida en curso se llama a `disconnect()`. Cuando regresa, se cuenta la cola otra vez y se cierra la base.
+3. **Escribir la marca `preparando`** y solo entonces crear la llave y el archivo de la base cifrada.
+4. **Descarga propia de la base cifrada.** La cola no se copia. Terminada la descarga inicial, la base cifrada pide un punto de control posterior a la última escritura aceptada y espera a tenerlo aplicado, por la vía pública del SDK (abajo). Como comprobación aparte, cada registro que la base en claro anotó como aceptado debe estar en la cifrada con una versión mayor que la enviada, o ya inactivo.
+5. **Verificar la base cifrada.** Se cierra, se relee la llave, se reabre y se comprueba que es de la misma persona, negocio y entorno y que su cola está vacía. Queda anotada como verificada dentro de la propia base.
+6. **Cambio de base.** Se confirma que la sesión sigue siendo la misma y se escribe la marca `cifrada`. Desde ese momento solo la base cifrada se entrega para escribir.
+7. **Retirar la base en claro** con sus archivos auxiliares. Si falla, se reintenta en cada apertura.
+
+**Si la app se cierra a medias,** la marca decide al abrir, antes de habilitar escrituras:
+
+- **Sin marca y sin base cifrada:** la base en claro sigue activa con su cola, como hoy, y el paso empieza de nuevo.
+- **`preparando`:** la base cifrada nunca estuvo activa. Se descartan la base cifrada, su llave y la marca, en ese orden, y sigue la base en claro.
+- **`cifrada`:** la base cifrada es la activa. Lo que quede de la base en claro se retira.
+
+**Marca ausente con la base cifrada presente.** El orden de los pasos 3 y 6 impide que un cierre de la app lo produzca: solo ocurre si SecureStore pierde la entrada, por ejemplo al restaurar un respaldo. Sin la marca no se sabe cuál de las dos bases estuvo activa, y su contenido no lo decide: una cola vacía o la anotación de verificada no prueban cuál recibió la última escritura.
+
+| Base cifrada | Base en claro | Qué hace la app |
+| --- | --- | --- |
+| Existe, abra o no, con su llave o sin ella | Existe | **Estado ambiguo.** Conserva las dos bases, sus archivos auxiliares y la llave. No entrega ninguna a las pantallas, no escribe ni sube nada desde ninguna y no reescribe la marca. Muestra el estado. |
+| Abre con su llave y está anotada como verificada | No existe | Conserva la base y su llave. No la entrega a las pantallas, no escribe ni sube nada desde ella y no reescribe la marca. Muestra el estado. Recuperarla es una decisión explícita: aunque sea la única base, la marca que falta indica que SecureStore perdió datos. |
+| No abre, le falta la llave o no está verificada | No existe | Queda bloqueada y se conserva, como hoy una base cifrada sin llave. |
+
+- Un fallo de SecureStore al leer no cuenta como marca ausente: la base queda bloqueada, se reintenta y no se decide nada.
+- Cómo sale una persona del estado ambiguo y cómo recupera una base cifrada verificada que quedó sin marca son decisiones abiertas, que se suman a la decisión 1 (abajo). Ninguna ocurre sola: la app no reescribe la marca por su cuenta y, mientras no se decida, conserva las bases y la llave.
+
+**Pérdida de la sesión durante la preparación** (cierre de sesión, cierre forzado o cambio de negocio entre los pasos 1 y 6):
+
+- Toda espera se cancela en cuanto la sesión deja de ser la que empezó el paso.
+- La base cifrada, que todavía no está activa, se desconecta, se cierra y se descarta con su llave; después se quita la marca `preparando`. La marca `cifrada` no se escribe.
+- La base cifrada no pide token ni descarga con otra sesión: usa la misma comprobación de dueño que ya tiene la subida.
+- La base en claro sigue las reglas de hoy: al cambiar de negocio se conserva con su cola; al cerrar sesión aplica lo que se resuelva en las decisiones 3 y 4.
+- Si la sesión se pierde después de la marca `cifrada`, aplica la regla de cierre de una base cifrada, y lo que quede de la base en claro se retira también al salir.
+
+**Plazos.** Vencer un plazo solo cancela el paso; nunca lo adelanta. Los plazos son por inactividad (la cola deja de bajar o la descarga deja de avanzar), no por duración total. La medición con 1 000 productos (arriba: unos 3,3 a 3,9 s hasta ver los datos de una primera sincronización) sirve de referencia para avisar que está tardando, no de límite de espera. Lo que pasa depende de dónde venza:
+
+- **Antes de llamar a `disconnect()`** (la cola no baja o hay una subida activa): no se ha tocado nada. La app entrega la base en claro con su conexión intacta y la subida termina en esa misma base. La base cifrada no existe y no hay nada que deshacer.
+- **Con la desconexión ya en curso** (`disconnect()` se llamó y no ha regresado): en `@powersync/common` 2.5.1, `disconnect()` espera a que termine el ciclo de subida, y la subida de la app no atiende la señal de cancelación. Puede quedar un envío viajando que no se puede cortar.
+  - El paso se abandona en esa apertura: la base cifrada no se crea y la marca no se escribe.
+  - Las escrituras siguen bloqueadas hasta que `disconnect()` termine. Mientras tanto la base en claro no se entrega a las pantallas ni se cierra, y la app muestra que está esperando.
+  - Cuando termina, la app vuelve a conectar la base en claro y la entrega.
+  - Si no termina, la app sigue esperando. Cerrarla no pierde nada: la cola está en la base en claro y la siguiente apertura empieza sin marca.
+  - La respuesta que llegue tarde solo toca la base en claro. Si la app se cierra antes, el envío se repite con la misma llave de idempotencia.
+- **Después de la desconexión** (descarga o verificación de la base cifrada): la base cifrada se descarta como en `preparando`, y la base en claro se reabre y se reconecta.
+
+**Punto de control posterior a la última escritura aceptada: sonda del 2026-12-21.**
+
+- **Qué se probó.** Si una segunda base puede pedir un punto de control después de que la API aceptó una escritura de otra base, y comprobar que lo alcanzó con la versión esperada. Se usaron el SDK instalado (`@powersync/react-native` 2.4.4, `@powersync/common` 2.5.1), el PowerSync local 1.23.0 y la Tab A7 Lite.
+- **Cómo.** Un arnés que solo existió en la copia c57, en un APK aislado (`app-release-p57punto-57p-2026-12-21.apk`, paquete `com.mitsu.companion.p57punto`, 43 459 503 bytes, SHA-256 `86d9e02370b6118d427c036df3ba025fd6ec1b80b747cfd4af70824961d37e86`), abrió dos bases en claro creadas para la prueba. La primera subía ediciones del producto ficticio «PRUEBA VOLUMEN 0001» por `/sync/upload/`; la segunda solo descargaba. Dos corridas de seis rondas.
+- **Vía pública, modo de peticiones** (`checkpointMode: 'requests'`): no está disponible. El servicio responde 404 (`PSYNC_S2002`) a `POST /sync/checkpoint-request` y la base ni siquiera queda conectada. El SDK documenta que ese modo requiere el servicio 1.24.0 o posterior y que es una API alfa.
+- **Vía pública, modo anterior** (el que usa la app): `requestCheckpoint()` falla con «Connected with legacy checkpoint mode, cannot request checkpoints».
+- **Ruta interna** (segunda corrida): la segunda base pidió su punto de escritura directo al servicio (`GET /write-checkpoint2.json?client_id=…`) y esperó a que el campo interno del estado `internal_last_applied_checkpoint_request_id` lo alcanzara.
+  - Rondas 1 y 2: el punto quedó aplicado a los 32 y 30 ms, con la versión esperada.
+  - Rondas 3 a 6: una escritura local de la segunda base, que no viaja, hizo que el SDK pidiera el punto por su cuenta. El campo avanzó de 3 a 6 y la versión coincidió en las cuatro.
+  - El registro del servicio muestra un punto por ronda y cliente, cada uno con su posición de replicación.
+- **La espera importa.** En 3 de las 12 rondas la segunda base seguía en la versión anterior cuando la API aceptó la escritura. Haber terminado la descarga inicial no prueba que la última escritura llegó.
+- **Una aplicación por edición.** 12 ediciones, 12 `POST /sync/upload/` con 200 y ningún rechazo. La versión del producto pasó de 1 a 13 y su descripción quedó restaurada.
+- **Límites.**
+  - Solo la segunda corrida prueba el punto (6 rondas): la primera leyó una columna que este SDK no tiene.
+  - No se forzó un retraso de replicación, y los servicios estaban en la misma PC, por USB.
+  - La segunda base iba en claro y solo se probaron ediciones.
+  - El objetivo interno del SDK no se pudo leer (`powersync_control` solo se puede llamar dentro de una transacción).
+- Al terminar, el arnés borró sus dos bases, el APK se desinstaló y la copia c57 quedó igual que el repositorio. No se tocó ninguna base existente ni el código del repositorio.
+
+**La ruta interna queda como diagnóstico.** La llamada directa a `/write-checkpoint2.json` y el campo `internal_last_applied_checkpoint_request_id` no son API pública y pueden cambiar sin aviso en una actualización. Sirven para sondas como esta y para investigar una falla; la transición no los usa como condición ni como sustituto de la vía pública.
+
+**Pendiente antes de autorizar la transición: la vía pública, en aislamiento.** El paso 4 necesita `requestCheckpoint()` y su `waitForSync()` en el modo de peticiones, que el servicio de `dev` no ofrece. Falta una prueba con una copia aparte del servicio en una versión compatible (1.24.0 o posterior, según el SDK), con bases ficticias y un APK aislado, sin cambiar el servicio de `dev` ni las dependencias del repositorio. Actualizar cualquiera de los dos es otra decisión, posterior a esta prueba. Para autorizar la transición tendría que demostrar:
+
+1. **Que la espera no se resuelve antes de tiempo.** Con la replicación retenida un tiempo conocido después de que la API aceptó la escritura, `waitForSync()` sigue pendiente y la segunda base sigue en la versión anterior. Al soltarla, se resuelve y la segunda base ya tiene la versión esperada. Ninguna resolución anticipada en todas las rondas.
+2. **Que la prueba detecta la falla.** Sin esperar el punto, el mismo recorrido encuentra a la segunda base atrasada.
+3. **Que cubre lo que hace la transición.** La segunda base es nueva y cifrada con SQLCipher y llave cruda: descarga inicial y después el punto. Con ediciones, altas e inactivaciones, y con varias transacciones seguidas, pidiendo el punto después de la última.
+4. **Que una interrupción no cuenta como punto alcanzado.** Sin red, con la app cerrada o con el plazo vencido durante la espera, el punto no se da por aplicado. Al reabrir se pide uno nuevo.
+5. **Que el modo de peticiones no cambia el resto.** La descarga inicial, la subida de la cola con sus llaves de idempotencia y la reconexión funcionan igual, y cada operación aceptada se aplica una sola vez en la API.
+6. **Con qué evidencia.** El número de rondas, las versiones del SDK y del servicio y el registro del servicio, con la posición de replicación de cada punto posterior a su escritura.
+
+Aun con esa prueba, el modo de peticiones es alfa según el SDK: depender de él es una decisión del propietario, y la prueba se repite al actualizar el SDK o el servicio. Si la vía pública no lo demuestra, la transición no se autoriza.
+
+**Pruebas de la transición cuando se implemente,** con datos ficticios:
+
+- **Una sola aplicación.** Cada operación aceptada aparece una vez en la API, por su llave de idempotencia y su versión, en cada punto de corte de la secuencia.
+- **Una sola base escribible.** En cada estado de la marca y de los archivos, la función que elige la base entrega exactamente una o ninguna.
+- **Marca ausente.** La tabla de arriba, fila por fila. En el estado ambiguo no se borra ningún archivo, no sale ninguna petición de subida y no se acepta ninguna escritura. Con solo la base cifrada verificada, la base y su llave se conservan, la marca no se reescribe y no se acepta ninguna escritura sin la decisión explícita.
+- **Pérdida de la sesión.** Inyectada durante la subida, durante la descarga de la base cifrada y entre la verificación y la marca: no queda la marca `cifrada`, la base cifrada y su llave quedan borradas, y la base cifrada no hace ninguna petición con la sesión nueva.
+- **Plazo vencido antes de `disconnect()`.** Una API falsa retiene el `POST` más allá del plazo: la base en claro se entrega conectada, la base cifrada nunca se crea y, al soltar la respuesta, la operación queda aplicada una sola vez.
+- **Plazo vencido con la desconexión en curso.** Un `disconnect()` retenido: mientras no regresa, no se cierra la base en claro, no se crea la base cifrada ni la marca y no se acepta ninguna escritura. Al regresar, la base en claro se entrega reconectada, con una sola conexión.
 
 Si se requiere convertir una base sin red, `sqlcipher_export` queda como alternativa por evaluar con datos ficticios. Antes de considerarla para PowerSync, hay que comprobar que conserva las operaciones pendientes, las llaves de idempotencia y el comportamiento al reconectar. Comparar el número de filas no basta.
 
@@ -582,8 +699,8 @@ Con la opción A, las bases que quedan de otras cuentas además van cifradas. Si
 - Con la base cifrada ya se probaron en Android: altas, inactivaciones, otras tablas (marcas y categorías), varias transacciones en cola, una operación que la API rechaza y un conflicto de versión en el precio de una presentación. Falta un conflicto en un campo del propio producto desde otro dispositivo.
 - La pérdida de la llave solo se simuló quitando su entrada de SecureStore. Faltan los casos reales: respaldo y restauración de Android en otro teléfono y un almacén de llaves invalidado.
 - Una llave que no abre su base (por ejemplo, otra llave con el mismo nombre) está cubierta por pruebas automáticas. En la tablet solo se comprobó con la base de llave cruda de la prueba de formato (2026-12-21): se rechaza y el archivo se conserva. Falta con la llave en el formato actual.
-- El rendimiento: ya hay una comparación con y sin cifrado en la tablet (2026-12-21, arriba). Falta repetirla con una compilación no depurable y con un catálogo grande, y medir el tiempo hasta que el catálogo se pinta. La llave cruda (`x'…'`) ya se probó: baja la apertura de PowerSync de 1640 a 164 ms (2026-12-21, arriba). La compatibilidad con las bases ya cifradas quedó resuelta en la copia c57: cada base usa su entrada tal como se guardó (2026-12-21, arriba). Ya está integrado en companion-app y comprobado con un APK del repositorio, incluida una entrada inválida con una operación pendiente (2026-12-21, arriba). Va en el commit `0d5a838`, publicado el 2026-12-21.
-- **Unidades de medida sin conexión:** corregido en companion-app el 2026-12-21 (arriba). En la tablet se comprobaron la apertura en frío sin red y los dos casos de reconexión, con el formulario abierto y estando en Inicio (arriba). Falta su commit. Los demás catálogos fijos de la API siguen sin copia en el dispositivo.
+- El rendimiento: ya hay una comparación con y sin cifrado en la tablet (2026-12-21, arriba), repetida ese día con dos APK no depurables de `9bb1783`, la llave cruda y un catálogo de 1 000 productos, hasta ver los productos en pantalla (arriba): alrededor de 0,1 s más con cifrado y 5,06 MB más de APK. Son tiempos aproximados, de una sola tablet y sin red real; faltan otro dispositivo, un catálogo mayor y la memoria. La llave cruda (`x'…'`) ya se probó: baja la apertura de PowerSync de 1640 a 164 ms (2026-12-21, arriba). La compatibilidad con las bases ya cifradas quedó resuelta en la copia c57: cada base usa su entrada tal como se guardó (2026-12-21, arriba). Ya está integrado en companion-app y comprobado con un APK del repositorio, incluida una entrada inválida con una operación pendiente (2026-12-21, arriba). Va en el commit `0d5a838`, publicado el 2026-12-21.
+- **Unidades de medida sin conexión:** corregido en companion-app el 2026-12-21 (arriba). En la tablet se comprobaron la apertura en frío sin red y los dos casos de reconexión, con el formulario abierto y estando en Inicio (arriba). Commits `9bb1783` (companion-app) y `b106674` (companion-api, este ADR), publicados el 2026-12-21. Los demás catálogos fijos de la API siguen sin copia en el dispositivo.
 - Instalar y probar la compilación normal de la app (con el complemento de Google y su paquete) con SQLCipher activo. Hoy solo se comprobó que compila sin él.
 - Lo mismo en el navegador si se elige la opción A.
 - El paso de la base actual a la cifrada (arriba), con sus pruebas, cuando se active el cifrado. No se ha probado: esta prueba empezó con una base nueva y no migró ninguna.
