@@ -307,6 +307,9 @@ class ProductService(BaseService[Product]):
             fields["tracks_inventory"] = product_type_id != PRODUCT_TYPE_SERVICE
         if "image_url" in fields:
             org.ensure_image_url(fields["image_url"], current=instance.image_url)
+        # La versión del producto es la revisión de todo lo que guarda su formulario:
+        # se compara con el producto bloqueado y sube una vez, aunque solo cambien
+        # sus presentaciones.
         product = super().update(instance, fields, expected_version=expected_version)
         if tax_ids is not None:
             _set_product_taxes(product, tax_ids)
@@ -319,7 +322,20 @@ class ProductService(BaseService[Product]):
 
 
 class VariantService(BaseService[Variant]):
+    """Una presentación cambiada por su cuenta también cambia la revisión de su
+    producto: un formulario abierto antes ya no puede pisarla."""
+
     model = Variant
+
+    @transaction.atomic
+    def update(
+        self, instance: Variant, changes: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> Variant:
+        # Primero el producto y después la variante, en el mismo orden que su
+        # formulario: dos guardados a la vez se esperan, sin trabarse. Si la
+        # variante se rechaza, la transacción deshace también el producto.
+        BaseService(Product).update(instance.product, {})
+        return super().update(instance, changes, expected_version=expected_version)
 
 
 # --- Consultas para otros módulos -------------------------------------------------

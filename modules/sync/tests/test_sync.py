@@ -157,6 +157,162 @@ def test_the_server_wins_a_version_conflict_and_says_how_it_stands(owner: Actor)
     assert owner.get(f"/brands/{brand['id']}/").data["name"] == "Editada en caja"
 
 
+# --- Presentaciones: la versión del producto es la revisión del conjunto ----------
+
+
+def _two_presentation_product(actor: Actor) -> dict[str, Any]:
+    variants = [
+        {"name": "Profesional", "sku": "CONF-PRO", "price": "45.30", "cost": "30"},
+        {"name": "Francés", "sku": "CONF-FRA", "price": "38.00", "cost": "25"},
+    ]
+    response = actor.post("/products/", {"name": "Cuaderno conflicto", "variants": variants})
+    assert response.status_code == 201, response.data
+    return dict(response.data)
+
+
+def _form_save(
+    product: dict[str, Any], price: str, *, version: int | None, key: str | None = None
+) -> dict[str, Any]:
+    """Lo que sube el formulario: el producto con todas sus presentaciones, una con
+    otro precio, y la versión que el cliente tenía al abrirlo."""
+    variants = [
+        {key_: variant[key_] for key_ in ("id", "name", "sku", "price", "cost")}
+        for variant in product["variants"]
+    ]
+    for variant in variants:
+        if variant["sku"] == "CONF-PRO":
+            variant["price"] = price
+    operation = _operation(
+        "ope_producto", "update", uuid.UUID(product["id"]), variants=variants, version=version
+    )
+    if key is not None:
+        operation["key"] = key
+    return operation
+
+
+def _presentations(actor: Actor, product_id: str) -> dict[str, dict[str, Any]]:
+    product = actor.get(f"/products/{product_id}/").data
+    return {variant["sku"]: variant for variant in product["variants"]}
+
+
+def test_a_late_presentation_edit_loses_against_the_one_already_saved(owner: Actor) -> None:
+    product = _two_presentation_product(owner)
+    opened_version = product["version"]
+    (web,) = _upload(owner, _form_save(product, "47.50", version=opened_version))
+    assert web["status"] == "accepted", web
+    after_web = _presentations(owner, product["id"])
+
+    (phone,) = _upload(owner, _form_save(product, "46.40", version=opened_version))
+
+    assert phone["status"] == "rejected"
+    assert phone["error"]["code"] == "conflicto_version"
+    assert phone["current"]["version"] > opened_version
+    current_prices = {v["sku"]: v["price"] for v in phone["current"]["variants"]}
+    assert current_prices["CONF-PRO"] == "47.50"
+    assert _presentations(owner, product["id"]) == after_web, "Nada cambió con el rechazo"
+    assert after_web["CONF-PRO"]["price"] == "47.50"
+    assert after_web["CONF-FRA"]["price"] == "38.00"
+
+
+def test_each_save_moves_the_product_version_once(owner: Actor) -> None:
+    product = _two_presentation_product(owner)
+
+    (saved,) = _upload(owner, _form_save(product, "47.50", version=product["version"]))
+
+    assert saved["status"] == "accepted", saved
+    stored = owner.get(f"/products/{product['id']}/").data
+    assert stored["version"] == product["version"] + 1
+    renamed = owner.patch(
+        f"/products/{product['id']}/", {"name": "Cuaderno renombrado", "version": stored["version"]}
+    )
+    assert renamed.status_code == 200, renamed.data
+    assert renamed.data["version"] == stored["version"] + 1
+
+
+def test_a_resent_presentation_save_is_still_applied_once(owner: Actor) -> None:
+    product = _two_presentation_product(owner)
+    operation = _form_save(product, "47.50", version=product["version"])
+
+    first = _upload(owner, operation)
+    again = _upload(owner, operation)
+
+    assert first[0]["status"] == again[0]["status"] == "accepted"
+    stored = owner.get(f"/products/{product['id']}/").data
+    assert stored["version"] == product["version"] + 1
+
+
+def test_editing_a_presentation_directly_outdates_the_form(owner: Actor) -> None:
+    product = _two_presentation_product(owner)
+    variant_id = _presentations(owner, product["id"])["CONF-PRO"]["id"]
+    variant = owner.get(f"/variants/{variant_id}/").data
+    direct = owner.patch(
+        f"/variants/{variant['id']}/", {"price": "47.50", "version": variant["version"]}
+    )
+    assert direct.status_code == 200, direct.data
+
+    (phone,) = _upload(owner, _form_save(product, "46.40", version=product["version"]))
+
+    assert phone["status"] == "rejected"
+    assert phone["error"]["code"] == "conflicto_version"
+    assert _presentations(owner, product["id"])["CONF-PRO"]["price"] == "47.50"
+
+
+def test_an_import_outdates_the_form(owner: Actor) -> None:
+    product = _two_presentation_product(owner)
+    content = b"SKU,Nombre,Precio\nCONF-PRO,Cuaderno conflicto,47.50\n"
+    imported = testing.import_file(owner, "products", content, confirm=True)
+    assert imported.data["totals"] == {"created": 0, "updated": 1, "failed": 0}, imported.data
+
+    (phone,) = _upload(owner, _form_save(product, "46.40", version=product["version"]))
+
+    assert phone["status"] == "rejected"
+    assert phone["error"]["code"] == "conflicto_version"
+    assert _presentations(owner, product["id"])["CONF-PRO"]["price"] == "47.50"
+
+
+def test_a_second_request_with_the_same_stale_version_is_rejected(owner: Actor) -> None:
+    """La API no adivina que dos guardados vienen del mismo dispositivo: el segundo
+    con la versión que ya superó el primero se rechaza. Encadenarlos le toca a la app."""
+    product = _two_presentation_product(owner)
+    opened_version = product["version"]
+    first = _form_save(product, "46.40", version=opened_version, key="dispositivo:1")
+    second = _form_save(product, "46.50", version=opened_version, key="dispositivo:4")
+
+    accepted, rejected = _upload(owner, first, second)
+
+    assert accepted["status"] == "accepted", accepted
+    assert rejected["status"] == "rejected"
+    assert rejected["error"]["code"] == "conflicto_version"
+    assert rejected["current"]["version"] == opened_version + 1
+    assert _presentations(owner, product["id"])["CONF-PRO"]["price"] == "46.40"
+
+
+def test_the_next_save_of_a_chain_uses_the_version_plus_one(owner: Actor) -> None:
+    product = _two_presentation_product(owner)
+    opened_version = product["version"]
+    first = _form_save(product, "46.40", version=opened_version)
+    second = _form_save(product, "46.50", version=opened_version + 1)
+
+    results = _upload(owner, first, second)
+
+    assert [result["status"] for result in results] == ["accepted", "accepted"], results
+    assert _presentations(owner, product["id"])["CONF-PRO"]["price"] == "46.50"
+    assert owner.get(f"/products/{product['id']}/").data["version"] == opened_version + 2
+
+
+def test_a_save_without_own_columns_still_moves_the_version_once(owner: Actor) -> None:
+    brand = owner.post("/brands/", {"name": "Sin cambios"}).data
+
+    (result,) = _upload(
+        owner, _operation("ope_marca", "update", uuid.UUID(brand["id"]), version=brand["version"])
+    )
+
+    assert result["status"] == "accepted", result
+    stored = owner.get(f"/brands/{brand['id']}/").data
+    assert stored["name"] == "Sin cambios"
+    assert stored["version"] == brand["version"] + 1
+
+
 def test_an_update_and_a_deactivation_go_through_the_service(owner: Actor) -> None:
     brand = owner.post("/brands/", {"name": "Por cambiar"}).data
     record_id = uuid.UUID(brand["id"])

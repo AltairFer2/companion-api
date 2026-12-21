@@ -21,8 +21,9 @@ from common.models import AUDIT_FIELDS, BaseModel, PendingEvent
 class BaseService[ModelT: BaseModel]:
     """Altas, cambios, inactivación y reactivación de un modelo.
 
-    Cada operación corre en una transacción. Los cambios comprueban la versión:
-    si otra persona modificó el registro antes, gana lo ya guardado.
+    Cada operación corre en una transacción. Los cambios comprueban la versión con
+    el registro bloqueado y antes de escribir: si otra persona lo modificó antes,
+    gana lo ya guardado.
     """
 
     model: type[ModelT]
@@ -61,7 +62,11 @@ class BaseService[ModelT: BaseModel]:
             raise VersionConflictError()
         for name, value in changes.items():
             setattr(locked, name, value)
-        locked.save(update_fields=self._stored_fields(changes))
+        # Cada cambio aceptado sube la versión exactamente una vez, aunque no traiga
+        # columnas propias (por ejemplo, solo las presentaciones de un producto):
+        # guardar el estatus que ya tiene basta para que el disparador lo cuente.
+        # La app encadena así sus guardados hechos sin conexión.
+        locked.save(update_fields=self._stored_fields(changes) or ["status_id"])
         locked.refresh_from_db(fields=AUDIT_FIELDS)
         return locked
 
