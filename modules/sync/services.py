@@ -239,7 +239,7 @@ def _dispatch(view: ResourceViewSet[Any], operation: Operation) -> None:
         serializer.is_valid(raise_exception=True)
         view.perform_update(serializer)
     else:
-        view.perform_destroy(_existing(view))
+        view.perform_destroy(_checked_for_deactivation(view, operation))
 
 
 def _existing(view: ResourceViewSet[Any]) -> Any:
@@ -248,6 +248,21 @@ def _existing(view: ResourceViewSet[Any]) -> Any:
         return view.get_object()
     except Http404 as missing:
         raise NotFoundError() from missing
+
+
+def _checked_for_deactivation(view: ResourceViewSet[Any], operation: Operation) -> Any:
+    """El registro que se inactiva. Si el dispositivo manda la `version` que conocía,
+    se valida igual que al editar y se comprueba con el registro bloqueado, antes
+    de las reglas del recurso: si otra persona lo cambió, gana lo ya guardado y el
+    registro sigue activo. Sin versión, se inactiva como lo hace la API."""
+    instance = _existing(view)
+    if operation.payload.get("version") is None:
+        return instance
+    serializer = view.get_serializer(
+        instance, data={"version": operation.payload["version"]}, partial=True
+    )
+    serializer.is_valid(raise_exception=True)
+    return view.get_service().lock(instance, expected_version=serializer.validated_data["version"])
 
 
 def _current_record(view: ResourceViewSet[Any], record_id: uuid.UUID) -> Any:

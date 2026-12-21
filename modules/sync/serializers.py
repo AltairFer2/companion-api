@@ -20,7 +20,8 @@ class SyncTokenSerializer(serializers.Serializer[Any]):
 
 class UploadOperationSerializer(serializers.Serializer[Any]):
     """Un cambio hecho sin conexión. `payload` lleva los mismos campos que la API
-    recibe para ese recurso; al editar, también la `version` que la app conoce."""
+    recibe para ese recurso; al editar, también la `version` que la app conoce. Al
+    inactivar solo cuenta esa `version`: si se manda y ya no es la vigente, se rechaza."""
 
     key = serializers.CharField(max_length=idempotency.MAX_KEY_LENGTH)
     table = serializers.CharField(max_length=TABLE_NAME_LENGTH)

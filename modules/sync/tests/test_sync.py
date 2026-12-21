@@ -329,6 +329,135 @@ def test_an_update_and_a_deactivation_go_through_the_service(owner: Actor) -> No
     assert stored["is_active"] is False
 
 
+# --- Inactivar con la versión que el dispositivo conocía --------------------------
+
+
+def test_a_late_deactivation_loses_against_an_edit_already_saved(owner: Actor) -> None:
+    # Un dispositivo encola la inactivación en la versión N; otro guarda una edición.
+    brand = owner.post("/brands/", {"name": "Original"}).data
+    edited = owner.patch(f"/brands/{brand['id']}/", {"name": "Editada en caja"}).data
+    assert edited["version"] > brand["version"]
+
+    late = _operation("ope_marca", "deactivate", uuid.UUID(brand["id"]), version=brand["version"])
+    (result,) = _upload(owner, late)
+
+    assert result["status"] == "rejected"
+    assert result["error"]["code"] == "conflicto_version"
+    assert result["current"]["name"] == "Editada en caja"
+    assert result["current"]["is_active"] is True
+    assert result["current"]["version"] == edited["version"]
+    stored = owner.get(f"/brands/{brand['id']}/").data
+    assert (stored["name"], stored["is_active"], stored["version"]) == (
+        "Editada en caja",
+        True,
+        edited["version"],
+    )
+    # Reenviada con su misma llave, sigue rechazada.
+    (resent,) = _upload(owner, late)
+    assert resent["status"] == "rejected"
+    assert resent["error"]["code"] == "conflicto_version"
+    assert owner.get(f"/brands/{brand['id']}/").data["is_active"] is True
+
+
+def test_a_late_deactivation_of_a_product_keeps_its_newer_presentations(owner: Actor) -> None:
+    product = _two_presentation_product(owner)
+    (saved,) = _upload(owner, _form_save(product, "47.00", version=product["version"]))
+    assert saved["status"] == "accepted"
+
+    (late,) = _upload(
+        owner,
+        _operation(
+            "ope_producto", "deactivate", uuid.UUID(product["id"]), version=product["version"]
+        ),
+    )
+
+    assert late["status"] == "rejected"
+    assert late["error"]["code"] == "conflicto_version"
+    stored = owner.get(f"/products/{product['id']}/").data
+    assert stored["is_active"] is True
+    assert _presentations(owner, product["id"])["CONF-PRO"]["price"] == "47.00"
+
+
+def test_a_deactivation_with_the_current_version_is_applied(owner: Actor) -> None:
+    brand = owner.post("/brands/", {"name": "Original"}).data
+    edited = owner.patch(f"/brands/{brand['id']}/", {"name": "Editada"}).data
+
+    (result,) = _upload(
+        owner,
+        _operation("ope_marca", "deactivate", uuid.UUID(brand["id"]), version=edited["version"]),
+    )
+
+    assert result["status"] == "accepted"
+    stored = owner.get(f"/brands/{brand['id']}/", include_inactive="true").data
+    assert stored["is_active"] is False
+    assert stored["name"] == "Editada"
+    assert stored["version"] == edited["version"] + 1
+
+
+def test_a_business_rule_still_rejects_a_deactivation_with_the_current_version(
+    owner: Actor,
+) -> None:
+    category = owner.post("/categories/", {"name": "Escolar"}).data
+    product = owner.post(
+        "/products/",
+        {
+            "name": "Cuaderno",
+            "unit_id": UNIT_PIECE,
+            "category": category["id"],
+            "variants": [{"sku": "CUA-USO", "price": "45.50", "cost": "30"}],
+        },
+    )
+    assert product.status_code == 201, product.data
+    record_id = uuid.UUID(category["id"])
+
+    (in_use,) = _upload(
+        owner, _operation("ope_categoria", "deactivate", record_id, version=category["version"])
+    )
+
+    assert in_use["status"] == "rejected"
+    assert in_use["error"]["code"] == "categoria_en_uso"
+    assert "current" not in in_use
+    assert owner.get(f"/categories/{category['id']}/").data["is_active"] is True
+    # Vencida y además en uso: primero cuenta la versión.
+    renamed = owner.patch(f"/categories/{category['id']}/", {"name": "Escolar y oficina"}).data
+    (late,) = _upload(
+        owner, _operation("ope_categoria", "deactivate", record_id, version=category["version"])
+    )
+    assert late["error"]["code"] == "conflicto_version"
+    assert late["current"]["version"] == renamed["version"]
+    assert owner.get(f"/categories/{category['id']}/").data["is_active"] is True
+
+
+@pytest.mark.parametrize("payload", [{}, {"version": None}])
+def test_a_deactivation_without_a_version_is_applied_as_before(
+    owner: Actor, payload: dict[str, Any]
+) -> None:
+    # Un cliente que no manda la versión inactiva aunque otro haya editado antes.
+    brand = owner.post("/brands/", {"name": "Original"}).data
+    owner.patch(f"/brands/{brand['id']}/", {"name": "Editada"})
+
+    (result,) = _upload(
+        owner, _operation("ope_marca", "deactivate", uuid.UUID(brand["id"]), **payload)
+    )
+
+    assert result["status"] == "accepted"
+    stored = owner.get(f"/brands/{brand['id']}/", include_inactive="true").data
+    assert stored["is_active"] is False
+
+
+def test_a_deactivation_with_a_version_that_is_not_a_number_is_rejected(owner: Actor) -> None:
+    brand = owner.post("/brands/", {"name": "Original"}).data
+
+    (result,) = _upload(
+        owner, _operation("ope_marca", "deactivate", uuid.UUID(brand["id"]), version="siete")
+    )
+
+    assert result["status"] == "rejected"
+    assert result["error"]["code"] == "datos_invalidos"
+    assert "version" in result["error"]["fields"]
+    assert owner.get(f"/brands/{brand['id']}/").data["is_active"] is True
+
+
 def test_a_product_with_its_presentations_is_created_offline(owner: Actor) -> None:
     variants = [{"sku": "SYNC-001", "price": "12.50", "cost": "8"}]
     operation = _operation(

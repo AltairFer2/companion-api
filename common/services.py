@@ -57,9 +57,7 @@ class BaseService[ModelT: BaseModel]:
     def update(
         self, instance: ModelT, changes: Mapping[str, Any], *, expected_version: int | None = None
     ) -> ModelT:
-        locked: ModelT = self.model.all_objects.select_for_update().get(pk=instance.pk)
-        if expected_version is not None and locked.version != expected_version:
-            raise VersionConflictError()
+        locked = self.lock(instance, expected_version=expected_version)
         for name, value in changes.items():
             setattr(locked, name, value)
         # Cada cambio aceptado sube la versión exactamente una vez, aunque no traiga
@@ -68,6 +66,15 @@ class BaseService[ModelT: BaseModel]:
         # La app encadena así sus guardados hechos sin conexión.
         locked.save(update_fields=self._stored_fields(changes) or ["status_id"])
         locked.refresh_from_db(fields=AUDIT_FIELDS)
+        return locked
+
+    def lock(self, instance: ModelT, *, expected_version: int | None = None) -> ModelT:
+        """Bloquea el registro hasta que termine la transacción en curso y lo
+        devuelve como está guardado. Con `expected_version`, falla si otra persona
+        lo cambió antes: quien llama decide después con la versión ya comprobada."""
+        locked: ModelT = self.model.all_objects.select_for_update().get(pk=instance.pk)
+        if expected_version is not None and locked.version != expected_version:
+            raise VersionConflictError()
         return locked
 
     @transaction.atomic
