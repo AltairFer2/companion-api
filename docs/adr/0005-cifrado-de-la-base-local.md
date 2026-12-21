@@ -79,7 +79,7 @@ Lo que dicen la documentación oficial y los paquetes instalados (`@powersync/re
 
 **Cifrado en el código de la app, cierre de sesión y pérdida de la llave (comprobado el 2026-12-20):**
 
-- **Lo que entró al código de companion-app (sin commit).**
+- **Lo que entró al código de companion-app (commit `8ee9345`, publicado el 2026-12-20).**
   - `expo-crypto` 58.0.9, autorizado por el propietario, con su fila en `docs/dependencias.md`.
   - Una variable, `EXPO_PUBLIC_LOCAL_DB_ENCRYPTION`. Vacía, todo sigue como antes. Con `sqlcipher` y solo en `dev`, `openDatabase` decide por cada base:
     - con su llave en SecureStore, abre cifrada;
@@ -121,7 +121,7 @@ Lo que dicen la documentación oficial y los paquetes instalados (`@powersync/re
 **Un error al mirar el archivo no crea ni reemplaza la llave (comprobado el 2026-12-20):**
 
 - **El hueco.** Sin llave guardada, la app miraba el archivo abriéndolo sin crearlo y tomaba cualquier error al abrir como «no existe». SQLite da el mismo error (`unable to open database file`) si el archivo falta y si existe pero no se deja abrir, por ejemplo por permisos. Así, un archivo con datos que no abría recibía una llave nueva.
-- **El arreglo, en companion-app (sin commit).**
+- **El arreglo, en companion-app (commit `8ee9345`, publicado el 2026-12-20).**
   - `src/core/sync/databaseFile.ts`: si el archivo no abre, la app busca su nombre en la lista de la carpeta de bases. op-sqlite crea esa carpeta al intentar abrir. Solo cuenta como ausente si no están ni el archivo ni su `-wal` ni su `-journal`.
   - Si alguno aparece, o si la carpeta no se puede listar, es un error. `resolveEncryption` lo convierte en una base bloqueada: no genera llave, no escribe en SecureStore, no abre la base y conserva el archivo. La app muestra «No se pudieron abrir tus datos en este dispositivo».
   - Para listar la carpeta se usa `readDirectoryAsync` de `expo-file-system/legacy`, de `expo-file-system` 58.0.18, autorizado por el propietario. Ya venía con Expo y su código nativo ya estaba en el APK.
@@ -153,11 +153,300 @@ Lo que dicen la documentación oficial y los paquetes instalados (`@powersync/re
   - Las otras tres instalaciones no se tocaron. La app principal conserva su instalación del 11:46 y sus bases sin cambios. Los cuatro `adb reverse` siguen activos.
 - Las otras tres instalaciones no se tocaron.
 
+**Varias transacciones, un rechazo y un conflicto, con la base cifrada (2026-12-20; el conflicto falló):**
+
+- **Preparación.** Solo con `com.mitsu.companion.cifrada2` y datos ficticios de `dev`, con la cuenta `prueba@example.com`, Propietaria de Papelería Josué.
+  - Por la API, con esa cuenta, se crearon una marca «PRUEBA 57 MARCA BAJA», dos categorías («PRUEBA 57 CATEGORIA EDITAR» y «PRUEBA 57 CATEGORIA CON PRODUCTO») y un producto en la segunda.
+  - El HONOR los bajó con conexión: 18 productos, cola vacía.
+  - Se quitaron los `adb reverse` de la API (8010) y de PowerSync (8080), y se reinició adb para cerrar las conexiones abiertas. La app mostró «Sin conexión» y se eligió «Seguir trabajando».
+- **Sin conexión, cinco transacciones en la cola cifrada** (el diagnóstico contó 6 filas, porque la del producto lleva dos):
+  1. Alta de la marca «PRUEBA 57 MARCA NUEVA». El teclado del HONOR cambió las mayúsculas a «Prueba 57 Marca NUEVA».
+  2. Inactivación de «PRUEBA 57 MARCA BAJA».
+  3. Cambio de nombre de la categoría «PRUEBA 57 CATEGORIA EDITAR» a «PRUEBA 57 CATEGORIA EDITADA».
+  4. Inactivación de «PRUEBA 57 CATEGORIA CON PRODUCTO». La app la permite sin conexión, pero la API no deja inactivar una categoría con productos activos.
+  5. Precio de «PRUEBA FORMULARIO FASE 4» de 45.30 a 46.40.
+- **Edición desde la web, con el HONOR todavía sin conexión.** En un Chrome aparte, sin ventana y manejado por CDP, se entró a la web con la misma cuenta por la ventana del emulador. Se cambió el precio del mismo producto a 47.50. La API lo aplicó: la presentación pasó de la versión 6 a la 7, con una llave de idempotencia.
+- **Al reconectar** (volvieron 8010 y 8080):
+  - **Peticiones:** cinco `POST /sync/upload/`, todas 200, una por transacción, y la cola quedó vacía. Cada operación dejó una sola llave de idempotencia, `<cliente>:1` a `:5`, sin duplicados.
+  - **Lo que aplicó la API:**
+    - La marca nueva existe una sola vez.
+    - «MARCA BAJA» quedó inactiva, en la versión 2.
+    - La categoría quedó «EDITADA», en la versión 2.
+    - La inactivación de «CON PRODUCTO» se rechazó con `categoria_en_uso`: la categoría sigue activa y su llave guarda el motivo. En el HONOR volvió a aparecer en la lista.
+    - Los productos activos siguen en 18.
+  - **Lo que mostró el HONOR:** un solo aviso, «El servidor no guardó el cambio: La categoría tiene productos o subcategorías activos. Muévelos antes.».
+- **El conflicto de versión no se detectó.** El precio del HONOR (46.40) se aceptó sin rechazo y reemplazó el de la web: la presentación pasó de la versión 7 a la 8. La web mostró después 46.40 sin aviso, y el HONOR no mostró el aviso de conflicto. El 47.50 de la web se perdió sin que nadie se enterara. La bitácora tiene el antes y el después de las dos ediciones.
+  - **Causa, en companion-api (sin cambiar código):**
+    - El precio vive en la presentación (`ope_variante`). La app y la web lo guardan dentro de la operación del producto, con sus presentaciones anidadas.
+    - `BaseService.update` solo compara la versión del producto, que sigue en 1 porque ninguno de los dos cambió el producto.
+    - `_set_variants` actualiza las presentaciones sin mirar su versión, y `ProductVariantSerializer` no la recibe.
+    - Por eso, dos ediciones del precio de la misma presentación desde dos dispositivos terminan con «gana la última». Es independiente del cifrado: con la base en claro pasa lo mismo.
+  - El conflicto sí se detectaría en un cambio de un campo del propio producto (por ejemplo, el nombre), que es lo que cubren las pruebas automáticas de la API. Eso no se probó en el teléfono.
+- La app principal conserva su instalación y sus bases; quedó sin API unos 5 minutos mientras duró la prueba. Las otras apps de prueba no se tocaron. La sesión de la web se cerró, y se cerraron el Chrome de prueba y su perfil temporal. Los registros «PRUEBA 57» quedan en `dev`, y «PRUEBA FORMULARIO FASE 4» quedó en 46.40.
+- Otro hallazgo: los botones y títulos de alta dicen «Nuevo marca» y «Nuevo categoría».
+
+**Arreglo del conflicto en las presentaciones y prueba repetida (2026-12-20; commit local `753e8dd` de companion-api, sin push):**
+
+- **Regla.** La versión del producto es la revisión de todo lo que guarda su formulario, presentaciones incluidas. No se agregó ninguna columna ni migración, y el contrato de `/sync/upload/` no cambió.
+  - `ProductService.update` compara la versión con el producto ya bloqueado (`select_for_update`) y antes de escribir. Si el guardado no trae columnas del propio producto, no hay `UPDATE` del producto y la versión no subiría. En ese caso se guarda su mismo estatus, y el disparador de la base sube la versión. Así avanza una sola vez por guardado, aunque solo cambie una presentación. (Después esta regla pasó a `BaseService.update` para todos los recursos; ver el bloque siguiente.)
+  - La edición directa de una presentación (`PATCH /variants/<id>/`) bloquea primero el producto, después la presentación (el mismo orden que el formulario), y sube la versión del producto. Un formulario abierto antes ya no puede pisarla.
+  - La importación pasa por el mismo serializador y el mismo servicio que el formulario. Siempre manda el nombre, así que ya subía la versión del producto. Una prueba lo deja fijo.
+- **Regresiones en `/sync/upload/`**, con datos ficticios y un producto con dos presentaciones. Las cuatro primeras fallaban antes del arreglo:
+  - Dos clientes parten de la misma versión. La web guarda 47.50 y después llega la edición del HONOR con 46.40. La segunda vuelve `rejected` con `conflicto_version` y el registro vigente; queda 47.50 y la otra presentación no cambia.
+  - Cada guardado sube la versión del producto exactamente una vez.
+  - Un guardado reenviado con la misma llave se aplica una sola vez y la versión sube una sola vez.
+  - Una edición directa de la presentación deja atrás al formulario.
+  - Una importación deja atrás al formulario. Ya pasaba antes del arreglo.
+- **Dos guardados sin conexión seguidos del mismo producto, desde un solo dispositivo. En ese momento no estaba resuelto: necesitaba un cambio en la app.** Se corrigió después; ver el bloque siguiente.
+  - Las dos transacciones llevan la versión que el dispositivo conocía, la misma en las dos, porque sin conexión no baja nada. La cola arma las presentaciones con las filas locales al momento de subir, así que la primera ya lleva el último precio.
+  - Con el arreglo, la primera se acepta y sube la versión. La segunda llega con la versión anterior y se rechaza con `conflicto_version`. El último precio sí queda guardado, pero la persona ve un aviso falso de conflicto.
+  - Si la segunda cambió además un campo del propio producto (por ejemplo, el nombre), ese cambio se pierde.
+  - La prueba quedó marcada como falla esperada estricta (`xfail(strict=True)`), para que el día que se corrija obligue a quitar la marca. Después se sustituyó por la comprobación explícita de que la API rechaza la segunda petición con la misma versión vencida.
+  - Cambio mínimo propuesto en `uploadPending` (`src/core/sync/upload.ts`): recordar, solo durante la subida, la versión con la que se aceptó cada registro. Si la siguiente transacción del mismo registro trae esa misma versión capturada, se manda esa versión más uno, porque cada guardado aceptado sube la versión exactamente una vez. Nunca se toma la versión del servidor: si otro cliente cambió el registro entre las dos, el servidor va más adelante y el conflicto sigue saliendo.
+  - Límite de la propuesta: lo recordado vive en memoria. Si la app se cierra entre las dos subidas, la segunda volvería a dar el aviso falso. Esperaba la decisión del propietario. Lo que se hizo, con la confirmación guardada en la base local, está en el bloque siguiente.
+- **En el HONOR, solo con `cifrada2`, `dev` y datos ficticios** (la API recargó el cambio; no se recompiló la app):
+  - Desde la web se dejó «PRUEBA FORMULARIO FASE 4» en 45.30. El producto pasó de la versión 1 a la 2 aunque solo cambió el precio; la presentación quedó en la versión 9.
+  - El HONOR bajó 45.30 con la base cifrada y la cola vacía. Se quitaron 8010 y 8080 y se reinició adb. Sin conexión, el HONOR guardó 46.40: una transacción, con dos filas en la cola.
+  - La web guardó 47.50: producto en la versión 3 y presentación en la 10.
+  - Al reconectar hubo una sola `POST /sync/upload/` 200. La API la rechazó con `conflicto_version`, y la llave `<cliente>:7` guarda el motivo.
+  - En la API siguió 47.50 y nada cambió: producto en la versión 3, presentación en la 10, 18 productos activos.
+  - El HONOR mostró «Un cambio que hiciste sin conexión se descartó: otra persona cambió ese registro antes. Quedó guardada su versión.», bajó 47.50 y quedó con la cola vacía. La web también muestra 47.50.
+  - La app principal conserva su instalación (última actualización 11:46:01) y sus bases. Se cerró la sesión de la web, el Chrome de prueba y su perfil temporal, y `cifrada2` quedó detenida. Siguen activos los cuatro `adb reverse`.
+- Los textos «Nuevo marca» y «Nuevo categoría» no se cambiaron.
+
+**Guardados seguidos sin conexión: la cadena de versiones en la app (2026-12-20; commit local `1893685` de companion-app, sin push):**
+
+- **Regla.** Cuando la API acepta un guardado de este dispositivo, el siguiente guardado del mismo registro, hecho sobre la misma versión, se manda con la versión enviada por el anterior más uno. La confirmación se guarda en la base local, así que la cadena sigue aunque la app se cierre entre las dos subidas.
+  - Nunca se toma la versión vigente del servidor. Si otro cliente cambió el registro entre los dos envíos, el servidor va más adelante y el conflicto sale.
+  - Un rechazo no apunta nada, así que nunca hace avanzar la versión.
+- **Dónde se guarda.** En dos tablas solo del dispositivo (`localOnly` de PowerSync). No suben ni bajan, no pasan por la cola y no se observan desde las pantallas.
+  - `local_envio_pendiente` guarda las operaciones de cada transacción tal como salieron la primera vez, con las versiones capturadas. Se identifica por la primera entrada de la cola; `ps_crud` usa `AUTOINCREMENT`, así que ese número no se repite.
+  - `local_version_aceptada` guarda, por registro, la versión capturada y la enviada en el último guardado aceptado.
+  - No hizo falta migración de la API ni cambio del contrato de `/sync/upload/`. Al abrir, PowerSync crea las vistas de las dos tablas a partir del esquema. En la base cifrada existente de `cifrada2` abrió sin pasos extra.
+- **Reintentos.** Una transacción ya mandada se repite tal cual, con la misma llave y el mismo contenido, aunque después cambien las filas locales. También si la API ya la había aceptado y la app se cerró antes de confirmarla: la API la reconoce por su llave y no da `llave_idempotencia_reutilizada`. Con la cola vacía se borran los envíos guardados.
+  - Cambio de conducta: antes, la cola armaba las presentaciones con las filas del momento de subir. Ahora el contenido queda fijo desde el primer intento.
+  - Observado en el HONOR: PowerSync intenta subir aunque no haya red, así que el envío queda armado justo después de guardar.
+- **API.** `BaseService.update` guarda siempre una vez: si el cambio no trae columnas propias, guarda el mismo estatus, y la versión sube exactamente una vez por cambio aceptado, en todos los recursos. La cadena de la app depende de eso.
+  - La edición directa de una presentación usa el mismo servicio genérico para subir la versión del producto.
+  - Se sustituyó el `xfail` por dos pruebas: una segunda petición con la misma versión vencida se rechaza con `conflicto_version`, y una cadena con la versión más uno se acepta.
+  - Otra prueba nueva: un cambio sin columnas propias también sube la versión una vez.
+  - 449 pruebas en verde; ruff y mypy estricto, limpios.
+- **Regresiones de la app** (`src/core/sync/upload.test.ts`), contra un servidor falso que compara la versión, la sube una vez por cambio aceptado y respeta la idempotencia:
+  - Precio y después nombre del mismo producto sin conexión, con la app cerrada entre las dos subidas: se conservan los dos, sin aviso, y la segunda sale con la versión más uno.
+  - Si la web guarda entre los dos envíos: se conserva lo de la web y sale el aviso de conflicto real. La cadena no toma la versión del servidor.
+  - Si la API aceptó y la app se cerró antes de confirmar: el reintento es idéntico (misma llave y contenido) aunque en medio se guardó otro cambio, y no hay aviso.
+  - Un rechazo no hace avanzar la versión: el siguiente sale con la versión capturada y también se rechaza.
+  - Al quitar a propósito cada pieza (la cadena, la repetición del envío, el «solo lo aceptado»), fallan 3, 1 y 1 de estas pruebas.
+  - Lint y tipos sin errores; 55 suites y 735 pruebas en verde.
+- **En el HONOR**, solo con `cifrada2` recompilada desde c57 (SHA-256 `78d1991e…581e`), `dev` y datos ficticios. Para elegir el momento entre las dos subidas se usó un proxy temporal fuera del repositorio, entre el `adb reverse` de 8010 y la API. Solo actuaba sobre las subidas de «PRUEBA FORMULARIO FASE 4» y registraba la llave, la versión y un SHA-256 de cada operación, sin encabezados ni tokens.
+  - **Aceptado y la app cerrada antes de confirmar.** Con la versión 3, sin conexión, se guardaron 48.10 y después el nombre (el teclado lo dejó en «Prueba Formulario Fase 4B»): dos transacciones.
+    - Al reconectar, la API aceptó la primera (`<cliente>:9`, versión 3; el producto pasó a la 4). El proxy retuvo la respuesta y se cerró la app a la fuerza.
+    - Al abrirla, se repitió `<cliente>:9` con el mismo contenido (mismo SHA-256) y la API lo reconoció. Después salió el nombre (`<cliente>:11`) con la versión 4 (capturada 3, más uno) y se aceptó.
+    - Sin aviso. API: 48.10, nombre «…4B», producto en la versión 5, una llave por operación y 18 activos. HONOR: lo mismo, con la cola vacía.
+  - **Edición web entre los dos envíos.** Sin conexión se guardaron 48.90 y después el nombre «…4C».
+    - La API aceptó la primera (`<cliente>:13`, versión 5). La segunda (`<cliente>:15`, encadenada a la versión 6) recibió 503 del proxy 18 veces seguidas, siempre con el mismo contenido.
+    - Mientras tanto, la web guardó 49.50 (producto en la versión 7). Al dejar pasar, la API rechazó `<cliente>:15` con `conflicto_version`.
+    - El HONOR mostró «Un cambio que hiciste sin conexión se descartó: otra persona cambió ese registro antes. Quedó guardada su versión.» y bajó 49.50 con el nombre «…4B». La confirmación siguió en 5 → 5: el rechazo no la avanzó.
+    - La web muestra «Prueba Formulario Fase 4B» y $49.50.
+  - La app principal conserva su instalación (11:46:01) y sus bases; mientras duró la prueba, su API pasó por el proxy. Se cerraron la sesión web, el Chrome de prueba con su perfil y el proxy. `cifrada2` quedó detenida y los cuatro `adb reverse` volvieron a sus puertos. «PRUEBA FORMULARIO FASE 4» quedó en `dev` como «Prueba Formulario Fase 4B», 49.50.
+
+**Rendimiento con y sin cifrado en una Galaxy Tab A7 Lite (2026-12-21):**
+
+- **Equipo y datos.** Samsung Galaxy Tab A7 Lite (SM-T220, Android 14, arm64-v8a), por USB con `adb reverse` a la API, PowerSync y el emulador de Firebase de `dev`. Cuenta `prueba@example.com` (Papelería Josué, datos ficticios), el mismo conjunto en todas las mediciones: 374 filas en la primera descarga y 18 productos activos. Nadie cambió `dev` durante la prueba.
+- **Dos compilaciones aisladas del mismo código** (copia c57, con el mismo paquete `com.mitsu.companion.cifrada2`), instaladas una después de la otra en la misma tablet. Solo cambian `"op-sqlite": { "sqlcipher" }` y `EXPO_PUBLIC_LOCAL_DB_ENCRYPTION`:
+  - **A, cifrada:** SQLCipher 4.19.0 con OpenSSL y la base cifrada con su llave en SecureStore.
+  - **B, en claro:** el SQLite de op-sqlite, sin cifrado.
+  - Las dos son release **depurables**, con el JS dentro, como las demás compilaciones de prueba. Los tiempos absolutos no son los de una compilación de producción; la comparación sí vale, porque las dos comparten esa condición.
+  - Se compararon los bundles de JS: son distintos entre A y B y repiten el de su configuración. En la tablet, A registró `cifrado=true` y `cipher_version` 4.19.0, y B `cifrado=false`.
+- **Cómo se midió.** Solo en la copia c57 se agregaron marcas de tiempo `PRUEBA57T` alrededor de `openDatabase`, iguales en A y en B. Marcan el inicio, la base lista, la primera lectura del catálogo y el fin de la primera descarga (`waitForFirstSync`). El código del repositorio no cambió. Todos los tiempos salen del reloj de la tablet (logcat y `date` justo antes de `am start -W`).
+  - **Descarga inicial:** datos y sesión borrados (`pm clear`), arranque en frío y entrada con la cuenta del emulador. Se mide de «base lista» a «descarga completa», e incluye pedir el token, conectar con PowerSync y guardar las 374 filas.
+  - **Reapertura en frío:** con los datos ya descargados y la sesión abierta, se cierra la app a la fuerza y se abre. Se mide desde `am start` hasta que la base local abrió y la consulta del catálogo devolvió los 18 productos. **No es el tiempo hasta que el catálogo se pinta en pantalla:** la app abre en Inicio, y la lista de productos no se midió.
+  - Siete mediciones de cada tipo en cada compilación, más una de calentamiento que no cuenta.
+- **Resultados** (milisegundos; mediana y rango de 7 mediciones):
+
+| Medición | A, cifrada | B, en claro | Diferencia |
+| --- | --- | --- | --- |
+| Abrir una base nueva (crear la llave y abrir) | 1815 (1769–1996) | 190 (178–230) | +1625 |
+| Descarga inicial (base lista → descarga completa) | 631 (595–651) | 638 (594–667) | sin diferencia |
+| Base nueva más descarga | 2458 (2376–2635) | 831 (816–845) | +1627 |
+| Reapertura: abrir la base existente | 1720 (1690–1761) | 190 (152–233) | +1530 |
+| Reapertura: `am start` → base lista | 7909 (7800–8016) | 6402 (6327–6630) | +1507 (+24 %) |
+| Reapertura: `am start` → catálogo local leído | 7911 (7803–8020) | 6425 (6341–6646) | +1486 (+23 %) |
+| Primer cuadro de la app (`am start -W`), reapertura | 2653 (2628–2716) | 2667 (2640–2734) | sin diferencia |
+
+- **Tamaño del APK** (arm64-v8a, empaquetado desde cero para que no queden huecos del empaquetado incremental):
+  - A: 43 427 991 bytes (SHA-256 `fdf27bdb…5f85`).
+  - B: 38 365 263 bytes (SHA-256 `82f64965…9940`).
+  - A pesa 5 062 728 bytes más (+13,2 %). Casi todo es `libcrypto.so` de OpenSSL (4 978 952 bytes, que B no trae), más `libop-sqlite.so` (1 676 536 frente a 1 601 064).
+  - Una compilación incremental anterior había dado tamaños casi iguales, porque el empaquetado conservaba el espacio de los archivos quitados. Esa cifra se descartó.
+- **Lectura.**
+  - El cifrado no cambia la descarga ni el arranque nativo. El costo está en abrir la base: unos 1,5 s más cada vez que se abre, nueva o existente.
+  - Hipótesis sin comprobar: la llave son 64 caracteres hexadecimales y op-sqlite la entrega a `sqlite3_key_v2` como contraseña, no como llave cruda (`x'…'`). Así, SQLCipher deriva la llave con PBKDF2 (256 000 iteraciones por defecto) en cada conexión que abre PowerSync. *(Comprobada el mismo día: ver «Formato de la llave» abajo.)*
+  - Probar la llave cruda es una medición pendiente. Cambiaría el formato de las bases ya cifradas en las compilaciones de prueba, que tendrían que crearse de nuevo.
+- **Límites.** Son compilaciones de prueba depurables, en una sola tablet y con un conjunto de datos pequeño (374 filas). Con un catálogo grande, la descarga y las consultas pesarán más que la apertura. Para cerrar la 5.7 faltan las mismas cifras con una compilación no depurable y con más datos.
+- **Evidencia y estado.**
+  - Las dos compilaciones quedaron fuera del repositorio, en `%LOCALAPPDATA%\COMPANION\apk` (`…57f-medicion-cifrada…` y `…57f-medicion-clara…`). Las mediciones están en `c57\prueba57\mediciones-tablet-2026-12-21.csv`.
+  - Al terminar, la tablet volvió a la `cifrada2` 57e, sin datos ni sesión.
+  - La instalación principal no se tocó; en la tablet no está instalada.
+
+**Formato de la llave: contraseña frente a llave cruda, en la misma tablet (2026-12-21):**
+
+- **Qué se comparó.** Dos bases cifradas nuevas e independientes, en la misma Galaxy Tab A7 Lite, con la misma cuenta y los mismos datos ficticios de `dev` (374 filas, 18 productos):
+  - **Actual:** la llave va como hoy, 64 caracteres hexadecimales que SQLCipher toma como contraseña.
+  - **Cruda:** la misma clase de llave con el formato de llave cruda de SQLCipher, `x'<64 hex>'`.
+  - En las dos, la llave son 32 bytes aleatorios de `expo-crypto`, guardados en SecureStore por el mismo `resolveEncryption` de la app. Cada base tiene su propio archivo (`…_k57actual.db` y `…_k57cruda.db`) y su propia entrada en SecureStore.
+- **Una sola compilación** (copia c57, 57g, release depurable, SQLCipher 4.19.0; 43 432 675 bytes, SHA-256 `90aadcf0…55b0`), así que las dos variantes tienen las mismas versiones y la misma configuración. La variante se elige en la tablet con un archivo de la copia de prueba (`files/prueba57k.txt`, escrito con `run-as`). Solo la copia c57 lleva ese cambio y las marcas `PRUEBA57K`; ninguna marca registra la llave ni parte de ella. El código del repositorio no cambió.
+- **Cómo pasa por PowerSync y op-sqlite.** PowerSync abre 6 conexiones a la base (una de escritura y cinco de lectura), y op-sqlite entrega la cadena tal cual a `sqlite3_key_v2` en cada una. SQLCipher reconoce `x'…'` al derivar la llave, así que el formato crudo pasa sin cambios en ninguna de las dos librerías. No se atoró en ningún punto.
+- **Cómo se midió.** Siete reaperturas en frío por variante (cierre forzado y `am start`), alternando las variantes en cada ronda y con una ronda de calentamiento que no cuenta. Se midió por separado, con `performance.now()` en la app:
+  - **Lectura de SecureStore:** la llamada a `resolveEncryption`, que en una reapertura solo lee la llave de SecureStore.
+  - **Apertura e inicialización de PowerSync:** `new PowerSyncDatabase` más `init()`, hasta tener las 6 conexiones con su llave.
+- **Resultados** (milisegundos; mediana y rango de 7 mediciones por variante):
+
+| Medición | Actual (contraseña) | Cruda (`x'…'`) | Diferencia |
+| --- | --- | --- | --- |
+| Lectura de SecureStore | 44 (37–46) | 46 (38–52) | sin diferencia |
+| Apertura e inicialización de PowerSync | 1640 (1622–1818) | 164 (150–180) | −1476 (−90 %) |
+| `am start` → base abierta y catálogo local leído | 9004 (8878–9164) | 7493 (7345–7741) | −1511 (−17 %) |
+| Primer cuadro de la app (`am start -W`) | 2654 (2641–2875) | 2644 (2637–2669) | sin diferencia |
+
+  - En la primera apertura de cada base (una medición por variante, solo de referencia), PowerSync tardó 1657 ms con la llave actual y 241 ms con la cruda. Las dos descargaron completas las 374 filas.
+  - La apertura con llave cruda (164 ms) quedó al nivel de la base en claro de la medición anterior (190 ms). El 1,5 s era la derivación de la contraseña en cada conexión, como suponía la hipótesis. La marca de «base abierta» de esta prueba va después de leer el catálogo y `cipher_version`, así que su total no se compara con el de la tabla anterior.
+- **Comprobaciones de la base con llave cruda**, sin imprimir llaves:
+  - **Sin conexión:** con el modo avión activo y sin los `adb reverse`, la app reabrió la base con su llave guardada, leyó los 18 productos (`conectada=false`) y mostró el catálogo («18 en total»).
+  - **Llave incorrecta:** 32 bytes aleatorios nuevos en formato crudo, no guardados. SQLCipher respondió «hmac check failed for pgno=1» y «file is not a database» en 30 ms, y la app mostró «No se pudieron abrir tus datos… El archivo se conserva sin cambios». Un primer intento no dejó marca: la tablet mostró Ajustes en vez de la app, sin registro de fallo, y no cuenta. El segundo intento salió como se describe.
+  - **La llave correcta en el otro formato:** la llave guardada, entregada como contraseña, también fue rechazada («file is not a database»).
+  - Después de los rechazos, la base cruda volvió a abrir con su llave y sus 18 productos, y la base con la llave actual también.
+- **Qué implicaría para las bases ya cifradas.**
+  - Los dos formatos dan llaves de cifrado distintas a partir de los mismos 32 bytes. Una base cruda no abre con su llave como contraseña (comprobado arriba). Por lo mismo, una base ya cifrada con el formato actual no abriría con `x'…'` (no se probó en esa dirección). Si se cambia el formato sin más, cada base cifrada que ya existe quedaría en la pantalla de «No se pudieron abrir tus datos», con el archivo intacto pero inaccesible.
+  - Hoy solo hay bases cifradas en las compilaciones de prueba (`cifrada2`), porque la instalación principal no cifra. Cambiar de formato antes de activar el cifrado en la instalación principal no afecta a ningún dato real.
+  - Para las bases de prueba que ya existen hay tres caminos, ninguno probado:
+    1. Guardar el formato junto a la llave y abrir las bases viejas como contraseña y las nuevas como llave cruda.
+    2. Volver a cifrar una vez cada base vieja: abrirla con la contraseña y aplicar `PRAGMA rekey` con la llave cruda. Reescribe toda la base y habría que probar qué pasa si se interrumpe.
+    3. Crearlas de nuevo, solo con la cola vacía.
+  - **Seguridad.** PBKDF2 existe para que adivinar contraseñas humanas sea lento. Con una llave de 32 bytes aleatorios del generador del sistema no aporta protección, así que la llave cruda no la debilita. Esto es razonamiento, no una medición.
+- **Evidencia y estado.**
+  - APK en `%LOCALAPPDATA%\COMPANION\apk\app-release-cifrada2-57g-formato-llave-2026-12-21.apk`. Mediciones en `c57\prueba57\mediciones-formato-llave-2026-12-21.csv`, con capturas de la base sin conexión y de la llave incorrecta. El `database.ts` anterior de c57 está en `c57\prueba57\database-57f.ts`.
+  - Al terminar, el modo avión y los tres `adb reverse` (8010, 8080, 9099) quedaron como estaban.
+  - La tablet volvió a la `cifrada2` 57e, instalada encima para no borrar datos. Conserva las dos bases de prueba, sus llaves y la sesión de la cuenta ficticia. La 57e no abre esas bases, porque no lee el archivo de variante.
+  - La instalación principal no se tocó.
+
+**Los dos formatos juntos, en la copia c57 (2026-12-21, solo `dev`):**
+
+- **Qué cambió**, solo en `databaseKey.ts` de la copia c57 (compilación 57h, release depurable, SQLCipher 4.19.0; 43 428 395 bytes, SHA-256 `5473cbe0…8d87`):
+  - **Una base nueva** recibe los mismos 32 bytes aleatorios de `expo-crypto`. En su única entrada de SecureStore se guarda el valor exacto que recibe SQLCipher, en formato crudo: `x'<64 hex>'`.
+  - **Una base existente** usa su entrada tal como se guardó. Las de antes son 64 caracteres hexadecimales y SQLCipher las sigue tomando como contraseña. No se reescribe ninguna entrada ni se vuelve a cifrar ninguna base (sin `rekey`).
+  - **El mismo valor** va a PowerSync (`sqliteOptions.encryptionKey`) y a la ruta que abre el archivo directamente con op-sqlite: el borrado al cerrar sesión. `database.ts` ya lo pasaba tal cual y no cambió. La otra ruta directa, la que mira si el archivo existe, no usa llave.
+  - **Una entrada inválida** (vacía, con otro texto, corta, en mayúsculas, cruda sin cerrar o con `X`) no abre la base ni se reemplaza. La base y su cola se conservan y la app muestra el estado de error de siempre («No se pudieron abrir tus datos…»).
+  - El diagnóstico de c57 registra solo el formato (`formato=cruda` o `formato=anterior`), nunca el valor.
+- **Pruebas automáticas en c57:** 57 de 57 en `src/core/sync`, con `tsc` y ESLint limpios. Cubren:
+  - la llave cruda de una base nueva, guardada en una sola escritura;
+  - el uso tal cual de una entrada cruda y de una del formato anterior;
+  - seis entradas inválidas que quedan bloqueadas sin mirar el archivo, sin crear otra llave y sin tocar la entrada.
+  - Al empezar, `sync.test.ts`, `upload.test.ts` y `databaseKey.test.ts` de c57 estaban atrasados frente a su código, que es el mismo del repositorio. Se copiaron del repositorio antes de cambiar nada.
+- **En la tablet**, con la cuenta ficticia, bases separadas y una a la vez:
+  1. **Base del formato anterior con una operación pendiente.**
+     - La creó la `cifrada2` 57e con su propio código, con la llave de 64 hex.
+     - Con la 57e recién abierta sin conexión (modo avión y sin `adb reverse`), se cambió el precio de «Prueba Formulario Fase 4B» a 52.75. La cola quedó con 2 operaciones (producto y presentación).
+     - Encima se instaló la 57h. Abrió en frío y sin conexión la misma base con `formato=anterior`: 18 productos, cola 2, `conectada=false`.
+     - Al reconectar, la cola subió y quedó en 0. En `dev`, el producto pasó a la versión 9 con 52.75, y la unidad de medida se conservó (1).
+  2. **Cierre de sesión de esa base**, con la cola vacía. Se borraron el archivo y la entrada (`formato=anterior`), por la ruta que abre el archivo directamente. Al volver a entrar, la app no encontró llave, miró el archivo (ausente) y creó otra.
+  3. **Base nueva con llave cruda.**
+     - Se creó con `formato=cruda` y descargó las 374 filas.
+     - Reabrió en frío dos veces con sus 18 productos; abrir la base tomó unos 210–240 ms.
+     - Al cerrar sesión se borraron el archivo y la entrada (`formato=cruda`).
+  - Las dos bases de la 57g (`…_k57actual` y `…_k57cruda`) quedaron idénticas, comparando listado y SHA-256 antes y después.
+- **Rendimiento:** se reutilizan las cifras ya medidas, porque cada formato abre como en la prueba anterior: 1640 ms con contraseña y 164 ms con llave cruda.
+- **Hallazgos de la prueba**, ajenos al formato de la llave:
+  - Quitar un `adb reverse` no corta las conexiones que ya están abiertas. Un primer guardado hecho con la app ya abierta subió al instante (precio 51.25). Para probar sin conexión hay que abrir la app después de cortar.
+  - Sin conexión y tras un arranque en frío, el formulario de producto muestra «Unidad de medida» sin opciones, y el detalle muestra «—». El guardado subió con la unidad intacta, pero la lista de unidades no está disponible sin conexión. Queda como pendiente aparte.
+- **Qué faltaría para llevarlo al repositorio:**
+  - La decisión del propietario de adoptar la llave cruda para las bases nuevas.
+  - Pasar el cambio de `databaseKey.ts` y sus pruebas, sin tocar `database.ts`, y correr las pruebas, ESLint, `tsc` y Prettier del repositorio.
+  - Actualizar este ADR (propuesta y consecuencias) y `docs/dependencias.md` si hiciera falta. No hay dependencias nuevas.
+  - Repetir la comprobación en la tablet con una compilación del repositorio, no de c57.
+  - Probar en el teléfono una entrada inválida: hoy solo la cubren pruebas automáticas.
+  - Ninguna base de prueba ya cifrada se pierde: siguen abriendo con su entrada. Por eso no hace falta `rekey` ni migración, y la instalación principal no cambia, porque no cifra.
+- **Estado.**
+  - APK en `%LOCALAPPDATA%\COMPANION\apk\app-release-cifrada2-57h-dos-formatos-2026-12-21.apk`. Evidencia (capturas y huellas de las bases de la 57g) en `c57\prueba57`. Los archivos de la 57g quedaron guardados ahí como `.txt`.
+  - La tablet volvió a la `cifrada2` 57e, sin sesión, con las dos bases de la 57g. El modo avión y los tres `adb reverse` quedaron como estaban.
+  - En `dev`, «Prueba Formulario Fase 4B» quedó en 52.75. La instalación principal no se tocó.
+
+**Integración en companion-app y comprobación con un APK del repositorio (2026-12-21; commit local `0d5a838`, sin push):**
+
+- **Qué se integró.** El diff de la 57h, tal cual, sobre los cambios de sincronización que entonces no tenían commit, en `src/core/sync/databaseKey.ts` y `databaseKey.test.ts`. `database.ts` no cambió. También se ajustó una prueba de `databaseFile.test.ts`, que no existía en c57: esperaba una llave nueva de 64 caracteres y ahora espera `x'<64 hex>'`.
+  - Esos tres archivos, y solo esos, quedaron en el commit local `0d5a838` de companion-app («ADD: usar llave cruda en bases cifradas nuevas de Android», 2026-12-21), autorizado por el propietario. El `pre-commit` corrió ESLint, Prettier y `tsc` sin errores. Sin push.
+  - El cifrado sigue apagado por defecto. `EXPO_PUBLIC_LOCAL_DB_ENCRYPTION` vacía en `.env.dev.example`, solo se acepta en `dev`, y el `package.json` del repositorio no trae `"op-sqlite": { "sqlcipher" }`. La instalación principal no cifra.
+  - Las bases nuevas guardan la llave cruda y las existentes usan su entrada tal como está. Una entrada inválida se conserva junto con la base, sin generar otra llave.
+- **Pruebas del repositorio:** `npm run lint` (ESLint y Prettier) y `npm run typecheck` sin errores. La suite completa pasó: 742 de 742 en 55 suites.
+- **APK aislado desde el repositorio (57r).** Se compiló en la copia c57 con `src/`, `package.json` y `package-lock.json` copiados del repositorio. Solo cambia lo necesario para la compilación aislada: `"op-sqlite": { "sqlcipher": true }`, el proyecto Android con el paquete `com.mitsu.companion.cifrada2` y `EXPO_PUBLIC_LOCAL_DB_ENCRYPTION=sqlcipher`.
+  - El bundle no trae ninguna marca de diagnóstico `PRUEBA57`. Release depurable, SQLCipher 4.19.0; 43 422 251 bytes, SHA-256 `ec189e0a…6eea`.
+  - Lo que tenía c57 antes quedó archivado en `c57\prueba57\c57-57h-src-y-config.tar`.
+- **Cómo se vio sin marcas.** El APK no registra nada, así que el formato de cada entrada se leyó del archivo de SecureStore (`shared_prefs/SecureStore.xml`, con `run-as`) por la longitud del texto plano: la del cifrado menos la etiqueta GCM. 67 bytes es la llave cruda y 64 la anterior. No se descifró ni se imprimió ningún valor.
+- **Apertura de control.** Con la cuenta ficticia, la base nueva guardó su entrada en formato crudo (67 bytes), descargó y mostró «18 en total» en Productos.
+- **Entrada inválida con una operación pendiente**, en la base desechable:
+  1. Con la app recién abierta sin conexión (modo avión y sin `adb reverse`), se cambió el precio de «Prueba Formulario Fase 4B» a 53.50. En `dev` seguía en 52.75.
+  2. Con la app cerrada, se respaldó `SecureStore.xml` en el propio dispositivo y se tomó la huella SHA-256 de la base (`.db`, `-wal`, `-shm`).
+  3. **La entrada inválida.** En la entrada de la llave se copió el contenido cifrado de la entrada de sesión. expo-secure-store cifra cada entrada con AES-GCM sin atarla a su nombre, así que la app la descifra sin error y obtiene un texto de 2562 bytes que no es llave. La copia se hizo en el dispositivo y no se imprimió ningún valor.
+  4. Al abrirla, la app mostró «No se pudieron abrir tus datos en este dispositivo… El archivo se conserva sin cambios».
+     - Al cerrarla, la base y SecureStore tenían la misma huella que antes del error: el archivo se conservó, la entrada inválida siguió ahí y no se creó otra llave.
+     - Sin marcas no se distingue en el registro esta rama de un fallo al leer SecureStore, porque las dos muestran la misma pantalla. Pero la entrada se descifra igual que la sesión, que la app lee sin problema, así que la rama es la de una entrada inválida.
+  5. **Restaurada la entrada original** desde el respaldo (misma huella que antes), la base abrió sin conexión y mostró 53.50.
+     - Al reconectar, la operación subió: en `dev` el producto pasó a la versión 10 con 53.50 y la unidad intacta (1).
+  6. Al cerrar sesión con la cola vacía se borraron la base desechable, su llave y la sesión. El respaldo temporal de SecureStore se borró del dispositivo.
+- **Lo que no se repitió:** la reapertura de una base del formato anterior y su cierre de sesión ya se comprobaron con la 57h, con el mismo `databaseKey.ts`. Las cifras de rendimiento son las ya medidas.
+- **Estado.**
+  - APK en `%LOCALAPPDATA%\COMPANION\apk\app-release-cifrada2-57r-repositorio-2026-12-21.apk`. Capturas en `c57\prueba57`.
+  - La tablet volvió a la `cifrada2` 57e, sin sesión. Las dos bases de la 57g quedaron idénticas (listado y SHA-256). El modo avión y los tres `adb reverse` quedaron como estaban.
+  - En `dev`, «Prueba Formulario Fase 4B» quedó en 53.50.
+  - No se tocó la instalación principal ni el formulario de unidades. Sin migraciones, `rekey`, commit ni push.
+
+**Inactivación vencida en `/sync/upload/` (2026-12-21; commit local `7983ae4` de companion-api, sin push):**
+
+- **El caso.** Un dispositivo encola una inactivación cuando el registro está en la versión N. Otro guarda una edición y la versión sube. Después, el primero sube su inactivación con N.
+- **Qué pasaba.** La API la aceptaba e inactivaba el registro recién editado. La ruta mandaba la inactivación directo al servicio sin mirar la `version`, aunque la app ya la envía (`{ version }`). Solo las ediciones la comprobaban.
+- **El arreglo.**
+  - `modules/sync/services.py`: si la inactivación trae `version`, se valida igual que al editar y se comprueba con el registro bloqueado, antes de las reglas del recurso. Si ya no es la vigente, responde `conflicto_version` con el registro como quedó en `current`, y el registro sigue activo con la edición más reciente.
+  - `common/services.py`: el bloqueo con comprobación de versión que ya tenía `update` (`select_for_update`) pasó a un método `lock`, y `update` lo usa. No hay lógica nueva.
+  - `modules/sync/serializers.py`: solo la descripción del `payload`.
+- **Qué se probó, y cómo.** Solo con pruebas automáticas y datos ficticios de la suite, en `modules/sync/tests/test_sync.py`. El orden probado es **edición → inactivación**: la edición ya está guardada cuando llega la inactivación vencida. No hay una prueba con dos transacciones simultáneas ni se probó en un dispositivo.
+
+| Caso | Resultado |
+| --- | --- |
+| Inactivación con la versión N después de una edición (marca) | `conflicto_version`; sigue activa, con la edición y su versión. Reenviada con la misma llave, sigue rechazada |
+| Lo mismo en un producto cuyo formulario cambió un precio | `conflicto_version`; sigue activo con el precio nuevo |
+| Inactivación con la versión vigente | Aceptada; queda inactiva y la versión sube una vez |
+| Categoría en uso, con la versión vigente | `categoria_en_uso`, sin `current`; sigue activa |
+| Categoría en uso y además vencida | `conflicto_version`: la versión se revisa primero |
+| Sin `version`, o con `version: null` | Aceptada como antes, aunque otro haya editado |
+| `version` que no es un número | `datos_invalidos` en el campo `version`; sigue activa |
+
+  - Antes del arreglo fallaban cuatro de estas pruebas: las dos vencidas, el orden frente a `categoria_en_uso` y la versión no numérica.
+  - La versión no numérica es el único cambio de comportamiento fuera del caso: antes se ignoraba y ahora se rechaza, igual que en una edición. La app siempre manda un número o `null`.
+  - Suite completa de companion-api: 456 de 456. `ruff check`, `ruff format --check` y `mypy` sin errores.
+- **Contrato OpenAPI.** `docs/openapi.yaml` se regeneró con el comando del CI (`manage.py spectacular --file docs/openapi.yaml --validate`).
+  - El diff es una sola descripción, la de `UploadOperationRequest`. Las 68 rutas y los 113 esquemas se conservan, y todo lo que no es descripción (campos, tipos, rutas) es idéntico al de antes.
+  - Una segunda generación dejó el archivo idéntico.
+  - En companion-app, `src/core/api/schema.ts` se genera de este contrato y conserva la descripción anterior en un comentario. En esa tarea no se regeneró. Después se regeneró con `npm run api:types` y el diff fue solo ese comentario; va en el commit local `1893685` de companion-app.
+
+**Commits locales del 2026-12-21 (ninguno publicado):**
+
+| Repositorio | Commit | Contenido |
+| --- | --- | --- |
+| companion-api | `753e8dd` | FIX: la versión del producto sube una vez por cada guardado aceptado (conflicto en las presentaciones) |
+| companion-api | `7983ae4` | FIX: la inactivación sin conexión con una versión vencida se rechaza, con el contrato OpenAPI al día |
+| companion-app | `0d5a838` | ADD: llave cruda en las bases cifradas nuevas de Android |
+| companion-app | `1893685` | FIX: la cola encadena las versiones de los guardados seguidos sin conexión, con `schema.ts` regenerado |
+
+- `753e8dd` se probó en su estado intermedio, sin el arreglo de la inactivación: 110 de 110 en las pruebas de sincronización y catálogo (27 de sincronización), con ruff y mypy sin errores y el contrato regenerado idéntico al publicado.
+- Con `7983ae4`, la suite completa de companion-api pasó: 456 de 456. Con `1893685`, la de companion-app: 742 de 742 en 55 suites; el `pre-commit` corrió ESLint, Prettier y `tsc` sin errores.
+- Este ADR y el README de companion-app van en un commit de documentación propio en cada repositorio.
+- Quedan fuera de todo commit `scripts/` en los dos repositorios y `docs/entorno-local.md` en companion-api.
+
 ## Propuesta
 
 ### Android: llave del dispositivo en el almacén seguro
 
-- La app genera una llave aleatoria de 32 bytes por cada base (persona y negocio) y la guarda con `expo-secure-store`, respaldado por el almacén de llaves de Android, igual que el token de renovación.
+- La app genera una llave aleatoria de 32 bytes por cada base (persona y negocio) y la guarda con `expo-secure-store`, respaldado por el almacén de llaves de Android, igual que el token de renovación. Desde el 2026-12-21 (commit local `0d5a838` de companion-app, sin push), una base nueva guarda en su entrada el valor exacto que recibe SQLCipher, en formato crudo (`x'<64 hex>'`). Una base existente usa su entrada tal como está, y una entrada inválida deja la base bloqueada sin tocarla.
 - Con la llave en el dispositivo, la base abre sin conexión: es lo que pide la operación sin internet.
 - Al cerrar sesión con la cola vacía se borran la base y su llave. Con cambios sin subir se conservan las dos y la app lo avisa; suben cuando esa persona vuelve a ese negocio.
 - Si falta la llave de una base que existe, la base no se abre ni se borra: la app muestra el estado y no sube nada.
@@ -266,15 +555,13 @@ Con la opción A, las bases que quedan de otras cuentas además van cifradas. Si
 
 - Decisión del propietario sobre la web (A o B).
 - Las decisiones de Android en «Propuesta». Tres tienen propuesta: qué ofrecer cuando falta la llave, cuándo activar el cifrado en la instalación principal y qué hacer con la base en claro que tiene cambios sin subir al cerrar sesión (incluido el diálogo ante un rechazo que deja la cola vacía). La cuarta, el cierre forzado de la sesión, todavía no tiene propuesta.
-- Con la base cifrada, falta probar en Android:
-  - altas e inactivaciones;
-  - otras tablas;
-  - varias transacciones en cola;
-  - una operación que la API rechace;
-  - un conflicto con un cambio hecho desde otro dispositivo.
+- **Conflictos en las presentaciones:** la falla del 2026-12-20 y el aviso falso con dos guardados seguidos desde un solo dispositivo quedaron corregidos ese mismo día, en companion-api y en la app, y comprobados en el HONOR con `cifrada2`. Commits locales `753e8dd` (companion-api) y `1893685` (companion-app), sin push. La instalación principal todavía no tiene el cambio.
+- **Inactivación vencida:** corregida en companion-api el 2026-12-21 (commit local `7983ae4`, sin push) y probada solo con pruebas automáticas en el orden edición → inactivación (arriba). Falta una prueba con dos transacciones simultáneas y verla en un dispositivo. La app no cambió su código; su `schema.ts` generado ya trae la descripción nueva del contrato (commit local `1893685`).
+- Con la base cifrada ya se probaron en Android: altas, inactivaciones, otras tablas (marcas y categorías), varias transacciones en cola, una operación que la API rechaza y un conflicto de versión en el precio de una presentación. Falta un conflicto en un campo del propio producto desde otro dispositivo.
 - La pérdida de la llave solo se simuló quitando su entrada de SecureStore. Faltan los casos reales: respaldo y restauración de Android en otro teléfono y un almacén de llaves invalidado.
-- Una llave que no abre su base (por ejemplo, otra llave con el mismo nombre) solo está cubierta por pruebas automáticas, no en el teléfono.
-- El rendimiento: tiempo de la descarga inicial y de abrir la base, y el aumento del APK, con la app real y no con la variante de prueba.
+- Una llave que no abre su base (por ejemplo, otra llave con el mismo nombre) está cubierta por pruebas automáticas. En la tablet solo se comprobó con la base de llave cruda de la prueba de formato (2026-12-21): se rechaza y el archivo se conserva. Falta con la llave en el formato actual.
+- El rendimiento: ya hay una comparación con y sin cifrado en la tablet (2026-12-21, arriba). Falta repetirla con una compilación no depurable y con un catálogo grande, y medir el tiempo hasta que el catálogo se pinta. La llave cruda (`x'…'`) ya se probó: baja la apertura de PowerSync de 1640 a 164 ms (2026-12-21, arriba). La compatibilidad con las bases ya cifradas quedó resuelta en la copia c57: cada base usa su entrada tal como se guardó (2026-12-21, arriba). Ya está integrado en companion-app y comprobado con un APK del repositorio, incluida una entrada inválida con una operación pendiente (2026-12-21, arriba). Tiene el commit local `0d5a838`; falta el push.
+- Sin conexión y tras un arranque en frío, el formulario de producto no ofrece unidades de medida (visto en la tablet el 2026-12-21). Falta revisar de dónde las toma.
 - Instalar y probar la compilación normal de la app (con el complemento de Google y su paquete) con SQLCipher activo. Hoy solo se comprobó que compila sin él.
 - Lo mismo en el navegador si se elige la opción A.
 - El paso de la base actual a la cifrada (arriba), con sus pruebas, cuando se active el cifrado. No se ha probado: esta prueba empezó con una base nueva y no migró ninguna.
