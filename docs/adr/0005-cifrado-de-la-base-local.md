@@ -1,6 +1,6 @@
 # ADR 0005: Cifrado de la base local de los dispositivos
 
-**Estado:** propuesto (2026-12-18; Android revisado el 2026-12-20). La opción A para web queda como propuesta; falta la decisión del propietario. El cifrado no está activado: la base local de la app hoy se guarda sin cifrar. En Android se comprobó, con apps de prueba aisladas en el HONOR, que una base cifrada con SQLCipher reabre sin conexión con su llave de SecureStore y que no se lee sin ella; y, con una compilación de la app completa contra `dev`, que la descarga inicial, la edición sin conexión, el reinicio y la subida de la cola funcionan sobre la base cifrada (abajo). El cifrado ya está en el código de la app, apagado: solo se activa en `dev`, con una variable, en una compilación de prueba que traiga SQLCipher y para bases nuevas. La instalación principal sigue sin cifrar. Lo que sí está hecho y comprobado es el trato de la base anterior y su cola. El paso de una base en claro a una cifrada también está en el código de la app desde el 2026-12-21, apagado tras otra variable y probado solo en aislamiento (abajo). Va en el commit local `4cd8b17` de companion-app, y este ADR lo registra en el commit local `2987a57`; falta publicar los dos. La transición se probó con bases ficticias aisladas; no se migraron bases de la instalación principal. No queda autorizado.
+**Estado:** propuesto (2026-12-18; Android revisado el 2026-12-20). La opción A para web queda como propuesta; falta la decisión del propietario. El cifrado no está activado: la base local de la app hoy se guarda sin cifrar. En Android se comprobó, con apps de prueba aisladas en el HONOR, que una base cifrada con SQLCipher reabre sin conexión con su llave de SecureStore y que no se lee sin ella; y, con una compilación de la app completa contra `dev`, que la descarga inicial, la edición sin conexión, el reinicio y la subida de la cola funcionan sobre la base cifrada (abajo). El cifrado ya está en el código de la app, apagado: solo se activa en `dev`, con una variable, en una compilación de prueba que traiga SQLCipher y para bases nuevas. La instalación principal sigue sin cifrar. Lo que sí está hecho y comprobado es el trato de la base anterior y su cola. El paso de una base en claro a una cifrada también está en el código de la app desde el 2026-12-21, apagado tras otra variable y probado solo en aislamiento (abajo). Va en el commit `4cd8b17` de companion-app, y este ADR lo registra en el commit `2987a57`; los dos quedaron publicados el 2026-12-22, con el CI en verde (abajo). La transición se probó con bases ficticias aisladas; no se migraron bases de la instalación principal. Se validó contra una copia aislada de PowerSync `v1.32.2`; el servicio habitual de `dev` sigue en 1.23.0. No queda autorizado.
 
 ## Contexto
 
@@ -542,6 +542,7 @@ La propuesta se limita al flujo con conexión. Sin conexión, la app sigue con l
 
 - Toda espera se cancela en cuanto la sesión deja de ser la que empezó el paso.
 - La base cifrada, que todavía no está activa, se desconecta, se cierra y se descarta con su llave; después se quita la marca `preparando`. La marca `cifrada` no se escribe.
+- Cancelar el paso no lo termina. La siguiente apertura de esa base espera a que el paso cancelado acabe de cerrar y descartar la base cifrada; si no pudo, ese archivo queda bloqueado (2026-12-22, abajo).
 - La base cifrada no pide token ni descarga con otra sesión: usa la misma comprobación de dueño que ya tiene la subida.
 - La base en claro sigue las reglas de hoy: al cambiar de negocio se conserva con su cola; al cerrar sesión aplica lo que se resuelva en las decisiones 3 y 4.
 - Si la sesión se pierde después de la marca `cifrada`, aplica la regla de cierre de una base cifrada, y lo que quede de la base en claro se retira también al salir.
@@ -759,8 +760,8 @@ La propuesta se limita al flujo con conexión. Sin conexión, la app sigue con l
 
 - El modo de peticiones es alfa según el SDK. Depender de él es una decisión del propietario, y las pruebas se repiten al actualizar el SDK o el servicio.
 - El servicio de `dev` sigue en 1.23.0, que no ofrece ese modo. Actualizarlo es otra decisión.
-- El defecto del alta editada antes de su primera versión (arriba) está corregido en companion-app, en commits locales sin publicar. No es del modo de peticiones, pero la transición depende de que la cola suba completa.
-- La transición ya está implementada (abajo), en el commit local `4cd8b17` de companion-app, y registrada en este ADR en el commit local `2987a57`; falta publicar los dos. Se probó en aislamiento y solo con marcas; sus límites y las decisiones que tomó la implementación esperan la revisión del propietario.
+- El defecto del alta editada antes de su primera versión (arriba) está corregido en companion-app, en los commits `b4eaf46` y `0e6b43a`, publicados el 2026-12-22. No es del modo de peticiones, pero la transición depende de que la cola suba completa.
+- La transición ya está implementada (abajo), en el commit `4cd8b17` de companion-app, y registrada en este ADR en el commit `2987a57`; los dos se publicaron el 2026-12-22. Se probó en aislamiento y solo con marcas; sus límites y las decisiones que tomó la implementación esperan la revisión del propietario.
 
 **Pruebas que la transición debe pasar,** con datos ficticios (el resultado está en «Implementación», abajo):
 
@@ -771,7 +772,7 @@ La propuesta se limita al flujo con conexión. Sin conexión, la app sigue con l
 - **Plazo vencido antes de `disconnect()`.** Una API falsa retiene el `POST` más allá del plazo: la base en claro se entrega conectada, la base cifrada nunca se crea y, al soltar la respuesta, la operación queda aplicada una sola vez.
 - **Plazo vencido con la desconexión en curso.** Un `disconnect()` retenido: mientras no regresa, no se cierra la base en claro, no se crea la base cifrada ni la marca y no se acepta ninguna escritura. Al regresar, la base en claro se entrega reconectada, con una sola conexión.
 
-**Implementación en companion-app (2026-12-21).** Va en el commit local `4cd8b17`, que falta publicar. Solo corre en `dev` y solo si se pide: la instalación principal no tiene el cambio y el servicio habitual de `dev` sigue en 1.23.0, sin tocar. La transición se probó con bases ficticias aisladas; no se migraron bases de la instalación principal.
+**Implementación en companion-app (2026-12-21).** Va en el commit `4cd8b17`, publicado el 2026-12-22. Solo corre en `dev` y solo si se pide: la instalación principal no tiene el cambio y el servicio habitual de `dev` sigue en 1.23.0, sin tocar. La transición se probó con bases ficticias aisladas; no se migraron bases de la instalación principal.
 
 *Cómo se activa.* Con `EXPO_PUBLIC_LOCAL_DB_TRANSITION=requests`, que solo se acepta junto con `EXPO_PUBLIC_LOCAL_DB_ENCRYPTION=sqlcipher`. Sin ella nada cambia: una base en claro sigue en claro. Con el cifrado activo la marca se lee siempre, haya o no variable del paso, para no entregar la base equivocada.
 
@@ -823,7 +824,7 @@ En el servidor, cada operación aceptada quedó aplicada una sola vez: nueve env
 *Límites.*
 
 - Una sola tablet, por USB, con todos los servicios en la misma PC, y solo marcas: no cubre productos con presentaciones, ventas ni un catálogo grande.
-- En la tablet no se probaron la pérdida de la sesión a medias, el cambio de negocio, la marca ausente con la base cifrada presente, un reinicio del dispositivo ni un corte real de red. Esos casos solo tienen pruebas automáticas.
+- En la tablet no se probaron la pérdida de la sesión a medias, el cambio de negocio, la marca ausente con la base cifrada presente, un reinicio del dispositivo ni un corte real de red. Esos casos solo tienen pruebas automáticas. *(El cierre de sesión mientras el paso espera en `preparando` se ensayó en la tablet el 2026-12-22, abajo.)*
 - El atraso del punto de control fue una retención controlada entre el servicio y PostgreSQL, no uno real.
 - Durante el primer intento del caso del rechazo alguien tocó «Entendido» en la pantalla de la tablet (el registro del sistema muestra un toque físico sobre el botón). El caso se repitió sin toques y es el que cuenta.
 - **Ventana después de la marca `cifrada`.** Si la sesión se pierde en los milisegundos que siguen a escribirla, la base cifrada se queda en el dispositivo hasta la siguiente apertura de esa persona.
@@ -832,7 +833,7 @@ En el servidor, cada operación aceptada quedó aplicada una sola vez: nueve env
 
 Evidencia en `D:\COMPANION\57x`: los APK, los registros del servicio, del intermediario y de las mutaciones, y las capturas.
 
-*Comprobación añadida el 2026-12-22,* aprobada por el propietario. Va en el mismo commit local `4cd8b17`, que falta publicar. Con la marca `cifrada` y una base en claro presente, la app abre la base en claro solo para contar su cola, la cierra y decide:
+*Comprobación añadida el 2026-12-22,* aprobada por el propietario. Va en el mismo commit `4cd8b17`, publicado el 2026-12-22. Con la marca `cifrada` y una base en claro presente, la app abre la base en claro solo para contar su cola, la cierra y decide:
 
 - **Cola vacía:** la retira y entrega la base cifrada, como antes. Es lo que deja el paso, que solo desconecta la base en claro con la cola vacía y ya no la entrega.
 - **Con cambios sin subir:** es el estado ambiguo de la tabla de arriba. Se conservan las dos bases y la llave, no se entrega ninguna, no sube nada y la marca no se toca.
@@ -851,6 +852,153 @@ Comprobado en la tablet ese mismo día, con el mismo arreglo de la prueba anteri
 | Encima, el APK del paso | Con la cola vacía, retira la base en claro y entrega la cifrada, que muestra el alta |
 
 La marca de prueba quedó inactiva. No se probó en la tablet el caso de la cola que no se puede contar; solo tiene su prueba automática.
+
+**Publicación del 2026-12-22:**
+
+- Antes de publicar, `origin/main` seguía en `e412a06` (companion-api) y `b61d3c0` (companion-app).
+- **companion-api:** `origin/main` quedó en `50d2b91f084b06c5274f59518ce4609a1d8b4ffd`, que incluye `3e5b854`, `083c978` y `2987a57`. Su CI pasó, con el paso «Contrato OpenAPI al día»: <https://github.com/AltairFer2/companion-api/actions/runs/51102671677>.
+- **companion-app:** se publicó después, con el CI de la API ya en verde. `origin/main` quedó en `8c37d9ea461697c938e0b16040ffde3cb85091e4`, que incluye `b4eaf46`, `0e6b43a`, `1e86bce` y `4cd8b17`. Su CI pasó: <https://github.com/AltairFer2/companion-app/actions/runs/51103374365>.
+- Se publicó por hash exacto y sin forzar.
+- Los bloques fechados de arriba dicen «commit local» y «sin publicar» porque describen cada sesión en su momento. El estado vigente es este: los nueve commits están publicados.
+- Publicar no activó nada. `EXPO_PUBLIC_LOCAL_DB_ENCRYPTION` y `EXPO_PUBLIC_LOCAL_DB_TRANSITION` siguen vacías en `.env.dev.example` y la compilación normal no trae SQLCipher. La transición se probó con bases ficticias aisladas; no se migraron bases de la instalación principal. Se validó contra una copia aislada de PowerSync `v1.32.2`; el servicio habitual de `dev` sigue en 1.23.0. La transición sigue sin autorizar.
+
+**Ensayo en la tablet del 2026-12-22: cerrar sesión durante `preparando`.** Autorizado por el propietario como una sola corrida, con la acción real «Cerrar sesión» del menú y sin instrumentación nueva. Mismo arreglo que las pruebas de arriba: la tablet por USB, los APK que ya existían (el de la base en claro, SHA-256 `4052167f…ce05`, y el del paso, `04d1de93…ee43`; paquete `com.mitsu.companion.x57paso`), el servicio aislado `v1.32.2`, la retención controlada entre el servicio y PostgreSQL, el intermediario delante de la API de `dev` y una marca ficticia. Nadie tocó la pantalla.
+
+| Paso | Resultado |
+| --- | --- |
+| Base en claro, API cortada: alta y edición de una marca ficticia | Dos operaciones en cola, del mismo registro. Ningún envío |
+| Réplica retenida, API disponible y, encima, el APK del paso | Las dos suben una sola vez y la API las acepta. La cola queda en 0, con una versión aceptada anotada y ningún rechazo. Aparecen la base cifrada, su llave y la marca; la pantalla espera en «Protegiendo los datos de este dispositivo…» |
+| «Cerrar sesión» en el menú, 15 s después de abrir | La API cierra la sesión. Un segundo después ya no están la base cifrada, su llave, la marca ni la sesión guardada. La base en claro conserva su archivo, con todas las tablas vacías. Pantalla de acceso. Ninguna otra petición a la API hasta volver a entrar |
+| Réplica reanudada, misma cuenta | El paso corre de nuevo y termina: a los 4 s solo quedan la base cifrada, su llave y la marca. El archivo no tiene cabecera de SQLite. La marca editada aparece, no hay envíos nuevos y en PostgreSQL hay una sola fila, en la versión 2 |
+| Limpieza | La marca se inactiva desde la app (un tercer envío, aceptado; versión 3) y el paquete se desinstala |
+
+El resultado es el que pide la secuencia de arriba: con la marca en `preparando` la base cifrada nunca fue la vigente y se descarta, y a la base en claro se le aplica la regla de cierre de siempre. Desde fuera no se puede leer el valor de la marca: que era `preparando` se deduce de la pantalla de espera y de que la base cifrada no llegó a entregarse. Tampoco se ve el orden en que se retiraron los archivos, la llave y la marca; solo que un segundo después no estaba ninguno.
+
+Tres observaciones, las tres abiertas:
+
+- **Conexiones que tardaron en cerrarse.** Después de cerrar sesión, el servicio siguió con dos conexiones de sincronización del dispositivo abiertas. La de la base en claro se cerró 12 s después, a 19,0 s de haber empezado. La de la base cifrada en preparación se cerró 14 s después, a 20,3 s de haber empezado. Al volver a entrar se repitió: la conexión de la base en preparación siguió abierta unos 16 s después de terminado el paso y se cerró a 19,4 s de haber empezado; en cambio, la de la base en claro, que bajaba datos en ese momento, se cerró en 0,2 s. El servicio las anota como cerradas por el cliente. Una conexión más, por la que solo habían pasado dos peticiones cortas antes de cerrar sesión, siguió abierta 74 s en total, hasta 67 s después de cerrar sesión. **El ensayo no establece la causa.** Con la réplica retenida no había nada que bajar por ellas, así que tampoco dice si, con datos en camino, el dispositivo los habría recibido o aplicado. Lo que sí se vio: entre el cierre de sesión y el nuevo acceso ni la API ni el servicio recibieron una petición nueva del dispositivo, las tablas de la base en claro quedaron vacías y, al volver, el estado fue el esperado.
+- **Texto legible en el archivo vaciado.** Con todas las tablas en 0 filas, el archivo de la base en claro (4,5 MB) y su diario (`-wal`, 4,9 MB) todavía guardan texto legible: en el archivo, nombres de otras marcas del catálogo; en el diario, además, el nombre de la marca de prueba. Vaciar las tablas no quitó ese texto. No lo trae el paso: es el cierre de sesión de la base en claro, el mismo de «La base anterior y su cola», abajo. Lo observado precisa esa regla: las tablas quedan vacías, pero el archivo todavía contiene texto de lo que hubo. En el ensayo el archivo desapareció al completarse el paso, que lo retira.
+- **Sesión ficticia abierta en la API.** El paquete se desinstaló sin cerrar sesión antes. La última sesión de la cuenta ficticia quedó abierta en la API de `dev` hasta que venza; no se revocó.
+
+Límites: una sola corrida, una tablet por USB, los servicios en la misma computadora y una sola marca. El atraso fue la retención controlada, no uno real. Al cerrar sesión la API estaba disponible y la cola ya estaba vacía: cerrar sesión a medio paso sin API o con cambios sin subir no se ejerció. El cambio de negocio a medio paso sigue sin probarse en un dispositivo: mientras el paso corre, la pantalla de espera no deja llegar a «Tus negocios».
+
+Evidencia privada en `D:\COMPANION\57y`, fuera del repositorio: los registros del servicio, del intermediario y de la retención, las capturas y tres copias de la base en claro (antes del paso, durante y tras cerrar sesión). Al terminar se detuvo el servicio aislado y se retiró su ranura de réplica; el servicio habitual no se tocó y sigue en 1.23.0, y `dev` quedó con las mismas marcas activas que al empezar. La transición se probó con bases ficticias aisladas; no se migraron bases de la instalación principal. No cambió el código.
+
+**Volver a entrar mientras la sesión anterior todavía suelta su base (2026-12-22, solo prueba automática).** Del análisis del ensayo anterior salió una duda del ciclo de vida de la base, aparte del transporte: al cerrar sesión nadie esperaba a que la base terminara de soltarse, y `disconnect()` no regresa mientras un envío viaja. Se reprodujo con el ciclo real de `SyncProvider`, la sesión y la subida, sobre el doble de pruebas (SQLite en memoria, con dos instancias sobre el mismo archivo). Sin servicios, dispositivos, cuentas ni bases de `dev`.
+
+1. La sesión tiene un envío en curso, retenido.
+2. Cierra sesión. La limpieza de su base queda esperando a ese envío.
+3. La misma persona vuelve a entrar al mismo negocio. La app abría de inmediato otra instancia sobre el mismo archivo y la entregaba a las pantallas.
+4. La sesión nueva guarda un registro y deja una operación en cola.
+5. El envío anterior termina. La limpieza de la sesión cerrada vaciaba el archivo: el registro y la operación de la sesión nueva desaparecían, con la base nueva todavía abierta y entregada.
+
+Si el envío retenido terminaba aceptado, la subida de la instancia anterior mandaba además la operación de la sesión nueva antes de vaciar; si terminaba fallando, esa operación se perdía sin haberse mandado.
+
+Corrección mínima, en `src/core/sync/SyncProvider.tsx`: la app anota, por archivo, la liberación que sigue en curso, y la siguiente apertura de ese mismo archivo espera a que termine. Otro archivo, de otra persona o de otro negocio, no espera. La regla de cierre de sesión no cambia. Tres pruebas nuevas: las dos del caso (el envío anterior falla o se acepta) fallan sin la corrección y pasan con ella; la tercera comprueba que quien entra a otro negocio abre su base de inmediato. Tres mutaciones de la corrección hacen fallar alguna. La suite queda en 890 pruebas en 64 archivos, con ESLint, Prettier y TypeScript sin avisos. Sin commit.
+
+Límites:
+
+- **Es una prueba automática, no evidencia en un dispositivo.** No se reprodujo en la tablet ni con el SDK real. Que el SDK deja abrir dos instancias sobre el mismo archivo sale de leer su adaptador, que abre varias conexiones por nombre; no se vio en un dispositivo.
+- El doble de pruebas cambió para poder verlo: admite varias instancias sobre un mismo archivo, y su `disconnectAndClear` espera la desconexión retenida y vacía las tablas de verdad. La espera de `disconnect()` al envío la ata la propia prueba.
+- **Si el envío anterior nunca regresa,** esa cuenta no ve su base en esa ejecución de la app mientras no regrese: la pantalla queda sin contenido, como mientras abre. No se agregó un plazo. Es una decisión abierta.
+- No toca el transporte ni las conexiones que tardan en cerrarse, que siguen abiertas como observación.
+
+**Bloqueo cuando la base no terminó de soltarse (2026-12-22, solo prueba automática).** La revisión de la corrección anterior encontró un caso sin cubrir: si la liberación fallaba, el error se descartaba y la siguiente entrada abría el archivo igual, sin saber cómo había quedado. Ahora, si la liberación falla por cualquier motivo:
+
+- El fallo se anota por archivo, sin dejar un rechazo sin manejar.
+- La siguiente entrada lo revisa después de esperar la liberación anterior y antes de abrir. Si está anotado, no abre: la app muestra el estado de siempre de una base que no abrió («La base de esta cuenta en este dispositivo no abrió. El archivo se conserva sin cambios.») y nada toca sus archivos.
+- Los intentos siguientes sobre ese archivo siguen bloqueados mientras dure esa ejecución de la app. No hay plazo, desbloqueo ni excepciones.
+- Otros archivos, de otra persona o de otro negocio, abren como siempre.
+
+Por decisión del propietario, la alternativa conservadora se aplica también cuando lo único que falló fue borrar el archivo de una base cifrada que ya estaba vacía y cerrada.
+
+El registro de liberaciones y bloqueos dejó de ser del módulo. Ese día quedó con el almacén de sesión, que sobrevive a que `SyncProvider` se desmonte al cerrar sesión; después se pasó a la función que abre las bases (abajo), porque ese almacén no dura lo que la ejecución de la app.
+
+Cuatro pruebas nuevas, escritas antes del cambio. Las dos del bloqueo fallaban sin él; las otras dos fijan protecciones que ya estaban en el código y no tenían prueba:
+
+| Prueba | Qué comprueba |
+| --- | --- |
+| No se pudo borrar el archivo | No se vuelve a abrir, tampoco al reintentar; otro negocio sí abre |
+| El vaciado falla después de esperar a un envío | Quien ya esperaba esa liberación tampoco abre; los datos y la cola que había se conservan |
+| Dos liberaciones seguidas del mismo archivo | Al terminar la primera, la segunda sigue anotada: la apertura siguiente espera a la última |
+| Cambio de negocio durante la espera, ida y vuelta | La apertura que esperaba abre tarde, no entrega su base a nadie y la suelta; la base vigente se abre con esa ya cerrada |
+
+Once mutaciones de la corrección, contadas las tres de antes, hacen fallar alguna prueba. Ninguna prueba existente cambió. La suite queda en 894 pruebas en 64 archivos, con ESLint, Prettier y TypeScript sin avisos. Sin commit.
+
+Límites:
+
+- **Es una prueba automática, no evidencia en un dispositivo.** No se vio una liberación fallida en la tablet ni con el SDK real. En las pruebas, que el vaciado falle o que cerrar tarde se simula con espías sobre el doble.
+- **La recuperación no está validada.** No se probó qué pasa con un archivo bloqueado después de reiniciar la app, ni cómo sale una persona de ese estado. El bloqueo vive en memoria; el archivo queda como lo dejó la liberación fallida.
+- El aviso es el genérico de una base que no abrió: no dice que el motivo fue la liberación anterior.
+
+**Alcance del registro: de almacén de sesión a función de apertura (2026-12-22).** Una revisión en lectura encontró que el almacén de sesión no es una instancia única durante toda la ejecución. Lo conserva el estado de `SessionProvider`, que vive lo que viva el árbol de React, no lo que viva el JavaScript de la app.
+
+Ruta identificada por lectura, con React Native 0.88.2 y Expo 58.1.3. No se provocó en un dispositivo:
+
+- Cuando Android destruye la actividad con el proceso vivo, React Native detiene la superficie y desmonta el árbol (`ReactDelegate.onHostDestroy`, `ReactFabric.stopSurface`), pero no destruye la instancia de JavaScript: `ReactHostImpl.onHostDestroy` solo cambia su ciclo de vida, y el host es uno por proceso.
+- La actividad nueva monta otro árbol en ese mismo JavaScript, y `SessionProvider` crea otro almacén de sesión.
+- El manifiesto que genera la compilación declara como cambios que la actividad maneja sola `keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|smallestScreenSize|assetsPaths`. Un cambio fuera de esa lista, como el idioma, el tamaño de letra o el tamaño de pantalla del sistema, recrea la actividad según la documentación de Android.
+
+Con el registro por almacén, el segundo árbol no sabía de una liberación pendiente ni de un bloqueo del primero y abría el archivo. Cerrar sesión, volver a entrar, cambiar de negocio y reintentar no cambian el almacén: usan el mismo objeto.
+
+Corrección: el registro va con la función que abre las bases (`WeakMap<OpenDatabase, Releases>`). En la app esa función es siempre la misma mientras corre su JavaScript, así que el registro lo comparten todos los árboles y almacenes. Las pruebas pasan cada una su función y siguen aisladas, sin una función para vaciar el registro. Las reglas no cambiaron: espera por archivo, bloqueo tras cualquier fallo de la liberación, revisión después de esperar y antes de abrir, y la apertura que llega tarde no se entrega.
+
+Dos pruebas nuevas, escritas antes del cambio, con dos árboles y dos almacenes de sesión sobre la misma función de apertura y el mismo archivo. Las dos fallaban con el registro por almacén y pasan con la corrección:
+
+| Prueba | Qué comprueba |
+| --- | --- |
+| El segundo árbol espera la liberación pendiente del primero | No abre mientras la base anterior espera a su envío; abre con ella ya vacía y cerrada |
+| El segundo árbol respeta el bloqueo que dejó una liberación fallida | No llama a abrir y muestra que la base no abrió; borrar el archivo se intentó una sola vez |
+
+Las mutaciones anteriores no se repitieron. Ninguna prueba existente cambió. La suite queda en 896 pruebas en 64 archivos, con ESLint, Prettier y TypeScript sin avisos. Sin commit.
+
+Límites:
+
+- **La ruta de Android está identificada por lectura; las pruebas son automáticas.** Las pruebas montan y desmontan árboles en jest: no recrean una actividad ni usan el SDK real.
+- Recrear la actividad con la sesión abierta, donde el árbol anterior deja pendiente el cierre de su base, usa el mismo registro pero no tiene prueba propia.
+- Una recarga del JavaScript dentro del mismo proceso reinicia el registro, como cualquier dato en memoria.
+- Este cambio no resuelve dos casos, que quedan en «Pendiente» por separado: dos pestañas del navegador sobre la misma base y el cierre de la base cifrada dentro del paso.
+
+**El paso cancelado y la apertura siguiente (2026-12-22, solo prueba automática).** Al perderse la sesión con el paso a medias, el paso se cancela, pero no termina en ese momento: todavía cierra su base cifrada y descarta el archivo, la llave y la marca. Nadie esperaba a eso. El registro de liberaciones solo seguía a la base en claro, y el descarte solo conoce el nombre de la base cifrada, que la apertura siguiente vuelve a usar.
+
+Secuencia reproducida con el doble de pruebas, con el cierre de la base cifrada detenido por una promesa controlada:
+
+| Momento | Qué pasó con el código anterior |
+| --- | --- |
+| Paso en `preparando` y cierre de sesión | El paso se cancela; su base cifrada sigue sin cerrar |
+| La misma cuenta vuelve a entrar | Abre su base sin esperar; el paso nuevo termina y la base cifrada nueva se entrega a las pantallas |
+| Termina la limpieza del paso anterior | El dispositivo queda sin marca, sin llave y sin la base cifrada, que la app sigue usando |
+
+Por lectura del código, en un dispositivo eso dejaría sin archivo a la base vigente, y lo que tuviera sin subir no sobreviviría a cerrar la app. No se vio en un dispositivo ni con el SDK real: en el doble el cierre se detiene a propósito.
+
+Corrección:
+
+- El paso se anota junto a la liberación de la base en claro que lo empezó, en el mismo registro por archivo. La apertura siguiente espera a las dos cosas: la base en claro suelta y el paso terminado, con su cierre y su descarte hechos.
+- La base en claro se sigue soltando de inmediato, sin esperar al paso: al cerrar sesión sus datos se borran como antes.
+- No hay espera circular: ni el paso ni la liberación esperan a la apertura siguiente; solo ella los espera.
+- El paso ya no se traga un fallo al cerrar o descartar la base cifrada a medias. Cierra y después descarta. Si el cierre no se confirma, no descarta: el archivo, su llave y la marca se conservan. Si cerrar o descartar falla, rechaza. Las pantallas siguen con la base en claro, como en cualquier cancelación, y el archivo queda bloqueado al soltarla, con el bloqueo que ya existía. Vale también para un paso que falló su limpieza sin haberse cancelado: antes, la apertura siguiente repetía el descarte; ahora no abre en esa ejecución.
+- Otro archivo, de otra persona o de otro negocio, no espera.
+
+Cuatro pruebas nuevas, cada una escrita antes de su cambio. Las dos primeras fallaban con el código anterior; la tercera fija una protección que ya estaba; la cuarta se añadió después, a pedido del propietario, y fallaba mientras el paso descartaba aunque no hubiera cerrado:
+
+| Prueba | Qué comprueba |
+| --- | --- |
+| La misma cuenta vuelve con el cierre anterior detenido | No hay segunda apertura mientras dura; al soltarlo, el cierre y el descarte anteriores terminan antes de la apertura nueva, y el paso nuevo conserva su base, su llave y su marca |
+| El paso anterior no pudo descartar su base cifrada | El archivo queda bloqueado y la base cifrada, su llave y la marca se conservan |
+| Otro negocio durante esa limpieza | Abre su base de inmediato |
+| El paso anterior no pudo cerrar su base cifrada | El descarte no se llama; la base cifrada, su llave y la marca se conservan, y la siguiente apertura queda bloqueada |
+
+Sin el rechazo del paso, la segunda prueba falla. Las mutaciones anteriores no se repitieron.
+
+El doble de pruebas cambió en una cosa: reiniciar el dispositivo de prueba entrega ahora una función de apertura nueva, porque el registro vive en memoria y se pierde al cerrar la app. Seis pruebas existentes que simulan el cierre de la app con el paso atorado reutilizaban la misma función y, con la corrección, se quedaban esperando a un paso de una ejecución que ya no existía. Ninguna expectativa existente cambió.
+
+La suite queda en 900 pruebas en 64 archivos, con ESLint, Prettier y TypeScript sin avisos. Sin commit.
+
+Límites:
+
+- **Es una prueba automática, no evidencia en un dispositivo.** El ensayo en la tablet del 2026-12-22 salió conforme, pero no fija este orden.
+- Un paso cancelado que nunca termina, por una petición que no regresa, deja a la misma cuenta sin abrir esa base mientras dure esa ejecución. No hay plazo.
+- La recuperación de un archivo bloqueado sigue sin validar.
 
 Si se requiere convertir una base sin red, `sqlcipher_export` queda como alternativa por evaluar con datos ficticios. Antes de considerarla para PowerSync, hay que comprobar que conserva las operaciones pendientes, las llaves de idempotencia y el comportamiento al reconectar. Comparar el número de filas no basta.
 
@@ -941,6 +1089,7 @@ Una prueba en un mismo navegador encontró un cruce entre negocios: con una edic
   Comprobado con pruebas automáticas de la app, no en un navegador: en `dev` ninguna cuenta de prueba pertenece a dos negocios. Al volver al negocio original, la operación pendiente sube una vez, con el token de ese negocio.
 - **Cerrar el navegador sin salir** (o que la sesión venza con la app cerrada): la base se queda. Otra cuenta no la toca; la misma persona, al volver, sube su cola con su propia sesión. Comprobado: la edición en cola se aplicó una sola vez, con la cuenta 1.
 - **Cerrar sesión** (o que la sesión termine con la app abierta): se borran los datos y la cola de esa base. **Lo que no se subió se pierde.** El archivo vacío queda en el navegador con su nombre.
+- **Volver a entrar antes de que la base anterior termine de soltarse** (2026-12-22): la misma persona en el mismo negocio abre su base cuando la anterior terminó de vaciarse y cerrarse; otra persona u otro negocio no espera. Si la base anterior no terminó de soltarse porque su liberación falló, ese archivo no se vuelve a abrir en esa ejecución de la app y se conserva como quedó; la recuperación no está validada. La espera y el bloqueo se llevan por la función que abre las bases, no por el almacén de sesión, para que valgan también si Android recrea la pantalla sin reiniciar el JavaScript. La espera incluye al paso a cifrada que esa apertura haya empezado: cancelarlo no lo termina, y si no pudo cerrar o descartar su base cifrada el archivo queda bloqueado igual. Comprobado solo con pruebas automáticas (arriba); la ruta de Android está identificada por lectura.
 
 Con la opción A, las bases que quedan de otras cuentas además van cifradas. Sin ella, quedan en claro hasta que su dueño vuelva y cierre sesión.
 
@@ -957,8 +1106,11 @@ Con la opción A, las bases que quedan de otras cuentas además van cifradas. Si
 - **Unidades de medida sin conexión:** corregido en companion-app el 2026-12-21 (arriba). En la tablet se comprobaron la apertura en frío sin red y los dos casos de reconexión, con el formulario abierto y estando en Inicio (arriba). Commits `9bb1783` (companion-app) y `b106674` (companion-api, este ADR), publicados el 2026-12-21. Los demás catálogos fijos de la API siguen sin copia en el dispositivo.
 - Instalar y probar la compilación normal de la app (con el complemento de Google y su paquete) con SQLCipher activo. Hoy solo se comprobó que compila sin él.
 - Lo mismo en el navegador si se elige la opción A.
-- El paso de la base actual a la cifrada (arriba). Está implementado en companion-app desde el 2026-12-21, apagado tras `EXPO_PUBLIC_LOCAL_DB_TRANSITION`, y probado con pruebas automáticas y en la tablet contra el servicio aislado (arriba). Commits locales `4cd8b17` (companion-app) y `2987a57` (companion-api, este ADR); falta publicarlos. La transición se probó con bases ficticias aisladas; no se migraron bases de la instalación principal. No está autorizado. Faltan: la revisión de las decisiones que tomó la implementación y de sus límites, la decisión sobre el modo de peticiones, que es alfa, y la actualización del servicio de `dev`.
-- **Edición de un registro recién dado de alta:** si se edita antes de que baje su primera versión, con conexión o sin ella, la edición sale con `version: null`, la API la rechaza con `datos_invalidos` y el cambio se pierde con un aviso pasajero (2026-12-21, arriba). Reproducido en la app completa con marcas. Corregido en companion-app el 2026-12-21 (arriba): la edición sale encadenada al alta que la API aceptó, con la versión 1. Una inactivación que se quedaría sin versión comprobada ya no se manda: se avisa para repetirla. Probado con una regresión de diecisiete casos y, en la tablet, con marcas, una categoría y un producto con dos presentaciones. La versión inicial, de la que ahora depende la app, la fijan dos pruebas nuevas de companion-api. Commits locales `b4eaf46` y `0e6b43a` (companion-app) y `3e5b854` (companion-api), sin publicar. La que la versión publicada ya hubiera preparado sin versión se descarta con el mismo aviso.
+- El paso de la base actual a la cifrada (arriba). Está implementado en companion-app desde el 2026-12-21, apagado tras `EXPO_PUBLIC_LOCAL_DB_TRANSITION`, y probado con pruebas automáticas y en la tablet contra el servicio aislado (arriba). Commits `4cd8b17` (companion-app) y `2987a57` (companion-api, este ADR), publicados el 2026-12-22. La transición se probó con bases ficticias aisladas; no se migraron bases de la instalación principal. No está autorizado. Faltan: la revisión de las decisiones que tomó la implementación y de sus límites, la decisión sobre el modo de peticiones, que es alfa, y la actualización del servicio de `dev`. El cierre de sesión durante `preparando` se ensayó en la tablet el 2026-12-22 (arriba), con resultado conforme. De ese ensayo quedan abiertos: por qué el servicio siguió con conexiones de sincronización del dispositivo abiertas hasta 14 s después de cerrar sesión y si por ellas puede llegar algo cuando la réplica no está retenida; el texto legible que queda en el archivo en claro y en su diario después de vaciar las tablas; y la sesión ficticia que quedó abierta en la API de `dev`. Siguen sin ensayo en un dispositivo el cambio de negocio a medio paso y el cierre de sesión a medio paso sin API o con cambios sin subir. Volver a entrar con la misma cuenta mientras la base anterior todavía se suelta quedó corregido el 2026-12-22 solo con pruebas automáticas (arriba), sin commit: falta verlo en un dispositivo y decidir si la espera lleva un plazo. Si esa liberación falla, el archivo queda bloqueado mientras dure esa ejecución de la app (arriba, también solo con pruebas automáticas): la recuperación no está validada, ni tras reiniciar la app ni de otra forma, y cómo sale una persona de ese estado sigue sin decidirse.
+- **Edición de un registro recién dado de alta:** si se edita antes de que baje su primera versión, con conexión o sin ella, la edición sale con `version: null`, la API la rechaza con `datos_invalidos` y el cambio se pierde con un aviso pasajero (2026-12-21, arriba). Reproducido en la app completa con marcas. Corregido en companion-app el 2026-12-21 (arriba): la edición sale encadenada al alta que la API aceptó, con la versión 1. Una inactivación que se quedaría sin versión comprobada ya no se manda: se avisa para repetirla. Probado con una regresión de diecisiete casos y, en la tablet, con marcas, una categoría y un producto con dos presentaciones. La versión inicial, de la que ahora depende la app, la fijan dos pruebas nuevas de companion-api. Commits `b4eaf46` y `0e6b43a` (companion-app) y `3e5b854` (companion-api), publicados el 2026-12-22. La que la versión publicada ya hubiera preparado sin versión se descarta con el mismo aviso.
+- **Recreación de la actividad de Android con el proceso vivo:** identificada por lectura el 2026-12-22 (arriba). El registro de liberaciones y bloqueos ya no depende del almacén de sesión, comprobado con pruebas automáticas y sin commit. Falta provocarla en un dispositivo.
+- **Dos pestañas del navegador sobre la misma base:** cada pestaña corre su propio JavaScript, con su almacén de sesión y su registro, y las dos abren el mismo archivo. Ningún registro en memoria lo cubre, ni antes ni después del cambio del 2026-12-22. No se analizó cómo coordina el SDK web las pestañas ni se reprodujo un efecto.
+- **Cierre de la base cifrada dentro del paso a cifrada:** revisado el 2026-12-22 (arriba). Al cancelarse el paso, su cierre y su descarte no pasaban por el registro y podían borrar la base, la llave y la marca de un paso nuevo de la misma cuenta. Corregido ese día solo con pruebas automáticas, sin commit: la apertura siguiente espera también al paso anterior. Falta verlo en un dispositivo; el ensayo en la tablet del 2026-12-22 salió conforme, pero no fija ese orden. Un paso cancelado que nunca termina deja esa base sin abrir en esa ejecución: si esa espera lleva un plazo sigue sin decidirse.
 
 ## Consecuencias
 
