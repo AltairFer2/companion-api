@@ -104,6 +104,58 @@ def test_a_change_made_offline_is_saved_once_even_if_resent(owner: Actor) -> Non
         assert cursor.fetchall() == [(ORIGIN_IDS[ORIGIN_SYNC],)], "La bitácora dice de dónde vino"
 
 
+# La app encadena a esta versión lo que se guarda de un registro recién dado de alta,
+# sin esperar a que baje. Si un alta dejara otra, esas ediciones saldrían en conflicto.
+INITIAL_VERSION = 1
+NEW_RECORDS = [
+    ("ope_marca", "/brands/", {"name": "Marca nueva"}),
+    ("ope_categoria", "/categories/", {"name": "Categoría nueva"}),
+    (
+        "ope_producto",
+        "/products/",
+        {
+            "name": "Cuaderno nuevo",
+            "variants": [
+                {"name": "Profesional", "sku": "NUE-PRO", "price": "45.30"},
+                {"name": "Francés", "sku": "NUE-FRA", "price": "38.00"},
+                {"name": "Italiano", "sku": "NUE-ITA", "price": "32.50"},
+            ],
+        },
+    ),
+]
+
+
+@pytest.mark.parametrize(("table", "path", "payload"), NEW_RECORDS)
+def test_a_record_created_offline_starts_at_version_one(
+    owner: Actor, table: str, path: str, payload: dict[str, Any]
+) -> None:
+    record_id = uuid.uuid7()
+
+    (created,) = _upload(owner, _operation(table, "create", record_id, **payload))
+
+    assert created["status"] == "accepted", created
+    stored = owner.get(f"{path}{record_id}/").data
+    assert stored["version"] == INITIAL_VERSION
+    assert len(stored.get("variants", [])) == len(payload.get("variants", []))
+    (edited,) = _upload(
+        owner,
+        _operation(table, "update", record_id, name="Otro nombre", version=INITIAL_VERSION),
+    )
+    assert edited["status"] == "accepted", edited
+    assert owner.get(f"{path}{record_id}/").data["version"] == INITIAL_VERSION + 1
+
+
+@pytest.mark.parametrize(("table", "path", "payload"), NEW_RECORDS)
+def test_a_record_created_online_starts_at_version_one(
+    owner: Actor, table: str, path: str, payload: dict[str, Any]
+) -> None:
+    created = owner.post(path, payload)
+
+    assert created.status_code == 201, created.data
+    assert created.data["version"] == INITIAL_VERSION
+    assert owner.get(f"{path}{created.data['id']}/").data["version"] == INITIAL_VERSION, table
+
+
 def test_a_reused_key_with_other_data_is_rejected(owner: Actor) -> None:
     operation = _operation("ope_marca", "create", uuid.uuid7(), name="Primera")
     _upload(owner, operation)
