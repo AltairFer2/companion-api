@@ -1,6 +1,6 @@
 # ADR 0005: Cifrado de la base local de los dispositivos
 
-**Estado:** propuesto (2026-12-18; Android revisado el 2026-12-20). La opción A para web queda como propuesta; falta la decisión del propietario. El cifrado no está activado: la base local de la app hoy se guarda sin cifrar. En Android se comprobó, con apps de prueba aisladas en el HONOR, que una base cifrada con SQLCipher reabre sin conexión con su llave de SecureStore y que no se lee sin ella; y, con una compilación de la app completa contra `dev`, que la descarga inicial, la edición sin conexión, el reinicio y la subida de la cola funcionan sobre la base cifrada (abajo). El cifrado ya está en el código de la app, apagado: solo se activa en `dev`, con una variable, en una compilación de prueba que traiga SQLCipher y para bases nuevas. La instalación principal sigue sin cifrar. Lo que sí está hecho y comprobado es el trato de la base anterior y su cola. El paso de una base en claro a una cifrada también está en el código de la app desde el 2026-12-21, apagado tras otra variable y probado solo en aislamiento (abajo). Va en el commit `4cd8b17` de companion-app, y este ADR lo registra en el commit `2987a57`; los dos quedaron publicados el 2026-12-22, con el CI en verde (abajo). La transición se probó con bases ficticias aisladas; no se migraron bases de la instalación principal. Se validó contra una copia aislada de PowerSync `v1.32.2`; el servicio habitual de `dev` sigue en 1.23.0. No queda autorizado.
+**Estado:** aceptado en parte (2026-12-22). Propuesto el 2026-12-18; Android revisado el 2026-12-20. El 2026-12-22 el propietario autorizó el cierre documental de la subfase 5.7 de la app, que pedía evaluar el cifrado local y documentarlo. Ese cierre separa tres cosas (abajo, «Cierre documental de la subfase 5.7»): la evaluación de Android queda aceptada; las decisiones operativas siguen como propuestas, cada una por separado, y entre ellas la opción A para web, que espera la decisión del propietario; y la activación en la instalación principal no está autorizada. El cifrado no está activado: la base local de la app hoy se guarda sin cifrar. En Android se comprobó, con apps de prueba aisladas en el HONOR, que una base cifrada con SQLCipher reabre sin conexión con su llave de SecureStore y que no se lee sin ella; y, con una compilación de la app completa contra `dev`, que la descarga inicial, la edición sin conexión, el reinicio y la subida de la cola funcionan sobre la base cifrada (abajo). El cifrado ya está en el código de la app, apagado: solo se activa en `dev`, con una variable, en una compilación de prueba que traiga SQLCipher y para bases nuevas. La instalación principal sigue sin cifrar. Lo que sí está hecho y comprobado es el trato de la base anterior y su cola. El paso de una base en claro a una cifrada también está en el código de la app desde el 2026-12-21, apagado tras otra variable y probado solo en aislamiento (abajo). Va en el commit `4cd8b17` de companion-app, y este ADR lo registra en el commit `2987a57`; los dos quedaron publicados el 2026-12-22, con el CI en verde (abajo). La transición se probó con bases ficticias aisladas; no se migraron bases de la instalación principal. Se validó contra una copia aislada de PowerSync `v1.32.2`; el servicio habitual de `dev` sigue en 1.23.0. No queda autorizado.
 
 ## Contexto
 
@@ -1000,6 +1000,32 @@ Límites:
 - Un paso cancelado que nunca termina, por una petición que no regresa, deja a la misma cuenta sin abrir esa base mientras dure esa ejecución. No hay plazo.
 - La recuperación de un archivo bloqueado sigue sin validar.
 
+**Segunda publicación del 2026-12-22:**
+
+- Antes de publicar, `origin/main` seguía en `50d2b91` (companion-api) y `8c37d9e` (companion-app).
+- **companion-api:** `origin/main` quedó en `20e199ab83efd243885c515eb1a9efc7971ff590`, un commit de documentación con este ADR y el README. Su CI pasó, con el paso «Contrato OpenAPI al día»: <https://github.com/AltairFer2/companion-api/actions/runs/51144201814>.
+- **companion-app:** se publicó después, con el CI de la API ya en verde. `origin/main` quedó en `5b9621fd4328c3749d8e8fe7decf1ad40a4af799`, que incluye `e484a475afdf9e3c996113e89ed3e925584e270e`, con las correcciones, y su registro en el README. Su CI pasó: <https://github.com/AltairFer2/companion-app/actions/runs/51145077569>.
+- Se publicó por hash exacto y sin forzar.
+- Los cuatro bloques fechados de arriba, desde «Volver a entrar mientras la sesión anterior todavía suelta su base», dicen «Sin commit» porque describen cada sesión en su momento. El estado vigente es este: sus correcciones van juntas en `e484a47` y están publicadas.
+- Publicar no activó nada. `EXPO_PUBLIC_LOCAL_DB_ENCRYPTION` y `EXPO_PUBLIC_LOCAL_DB_TRANSITION` siguen vacías y el servicio habitual de `dev` sigue en 1.23.0. La transición sigue sin autorizar.
+
+Estado después de esta publicación, en tres partes que no se mezclan:
+
+- **Correcciones implementadas, probadas y publicadas** (commit `e484a47` de companion-app). Están comprobadas solo con pruebas automáticas, 900 en 64 archivos, sin evidencia en un dispositivo:
+  - La apertura espera a que la base anterior del mismo archivo termine de soltarse.
+  - Si esa liberación falla, el archivo queda bloqueado en esa ejecución de la app.
+  - El registro de esperas y bloqueos va por la función que abre las bases, no por el almacén de sesión.
+  - La espera incluye al paso a cifrada cancelado, hasta que cierra y descarta su base.
+  - Sin el cierre confirmado de la base cifrada a medias, no se descarta.
+- **Decisiones del propietario que este ADR deja abiertas en Android.** Publicar las correcciones no decide ninguna:
+  - Las propuestas 1, 2 y 3 de «Android: decisiones abiertas» y la decisión 4, que todavía no tiene propuesta. Aceptar la propuesta 2 fija un orden: no activa nada.
+  - La revisión de las siete «Decisiones que tomó la implementación» del paso.
+  - Del ciclo de liberación: si la espera lleva un plazo y cómo sale una persona de un archivo bloqueado.
+  - De la marca ausente: cómo sale una persona del estado ambiguo y cómo recupera una base cifrada verificada que quedó sin marca.
+- **Condiciones para activar en la instalación principal.** Esta publicación no cumple ni autoriza ninguna:
+  - Las de «Lo que falta para autorizar la transición»: depender del modo de peticiones, que es alfa según el SDK, y la versión del servicio de `dev`.
+  - Los pasos de la propuesta 2 de «Android: decisiones abiertas», en su orden y cada uno con su autorización. El primero es terminar lo que falta en «Pendiente».
+
 Si se requiere convertir una base sin red, `sqlcipher_export` queda como alternativa por evaluar con datos ficticios. Antes de considerarla para PowerSync, hay que comprobar que conserva las operaciones pendientes, las llaves de idempotencia y el comportamiento al reconectar. Comparar el número de filas no basta.
 
 ### Android: decisiones abiertas (propuestas de implementación, 2026-12-20)
@@ -1093,6 +1119,76 @@ Una prueba en un mismo navegador encontró un cruce entre negocios: con una edic
 
 Con la opción A, las bases que quedan de otras cuentas además van cifradas. Sin ella, quedan en claro hasta que su dueño vuelva y cierre sesión.
 
+## Cierre documental de la subfase 5.7 (2026-12-22)
+
+El propietario autorizó cerrar la subfase 5.7 de companion-app conforme a su alcance original: evaluar cómo cifrar el SQLite local y documentarlo en este ADR. El cierre es documental. No aprueba este ADR completo, no decide sus propuestas y no activa nada. Deja tres cosas distintas.
+
+**1. Evaluación de Android: aceptada.** Queda aceptado que la evaluación está hecha y documentada aquí:
+
+- Cómo se cifra: SQLCipher, compilado con `op-sqlite`, y una llave aleatoria por base (persona y negocio) guardada en el almacén seguro con `expo-secure-store` («Android: llave del dispositivo en el almacén seguro»).
+- Qué se comprobó en dispositivos, con compilaciones de prueba aisladas y datos ficticios («Prueba local en Android»): la base cifrada reabre sin conexión con su llave y no se lee sin ella; la descarga inicial, la edición sin conexión, el reinicio y la subida de la cola funcionan sobre la base cifrada.
+- Cuánto cuesta, medido en una sola tablet: alrededor de 0,1 s más hasta ver los productos y 5,06 MB más de APK.
+- Qué no cubre: lo que sigue en «Pendiente».
+
+Aceptar la evaluación significa que la subfase cumplió lo que pedía. No aprueba ninguna propuesta de este ADR ni autoriza usar el cifrado fuera de las compilaciones de prueba de `dev`.
+
+**2. Decisiones operativas: siguen como propuestas.** Este cierre no aprueba ninguna, ni en bloque ni por separado. Cada una espera su propia decisión del propietario:
+
+- Las cuatro de «Android: decisiones abiertas»: qué ofrecer cuando falta la llave (1), cuándo activar en la instalación principal (2), qué hacer con la base en claro con cambios sin subir al cerrar sesión (3) y el cierre forzado de la sesión (4), que todavía no tiene propuesta.
+- Las siete «Decisiones que tomó la implementación» del paso de la base en claro a la cifrada. Están en el código, apagadas; cada una espera su revisión.
+- Cómo sale una persona del estado ambiguo, cómo recupera una base cifrada verificada que quedó sin marca, cómo sale de un archivo bloqueado y si la espera de la apertura lleva un plazo.
+- La opción A o B para la web.
+
+Ningún descarte de datos queda autorizado: los que aparecen en las propuestas 1 y 3 son parte de esas propuestas.
+
+**3. Activación en la instalación principal: sin autorizar.**
+
+- El cifrado y el paso a la base cifrada siguen apagados: `EXPO_PUBLIC_LOCAL_DB_ENCRYPTION` y `EXPO_PUBLIC_LOCAL_DB_TRANSITION` están vacías.
+- La instalación principal sigue sin cifrar, y no se migraron bases de la instalación principal.
+- Activar requiere los pasos de la propuesta 2, cada uno con su autorización, y lo de «Lo que falta para autorizar la transición».
+
+## Pendientes que condicionan habilitaciones futuras
+
+Es la lista que enlaza el tablero de companion-app. Agrupa por tema lo que sigue abierto después del cierre documental; el detalle de cada punto está en «Pendiente», abajo, y en las secciones que se citan. Cerrar la 5.7 y la Fase 5 de la app no resuelve ninguno. No hace falta resolverlos todos para empezar la Fase 6 de la app: cada uno condiciona solo lo que se indica.
+
+**1. Recuperación de bases y llaves.**
+
+- Qué falta:
+  - decidir qué ofrecer cuando falta la llave de una base cifrada (propuesta 1);
+  - decidir cómo sale una persona del estado ambiguo y cómo recupera una base cifrada verificada que quedó sin marca;
+  - decidir cómo sale de un archivo bloqueado y si la espera de la apertura lleva un plazo; la recuperación de un archivo bloqueado no está validada, ni tras reiniciar la app;
+  - los casos reales de pérdida de la llave: respaldo y restauración de Android en otro teléfono y un almacén de llaves invalidado.
+- Condiciona: activar el cifrado o el paso a la base cifrada en una instalación con datos reales.
+- La espera y el bloqueo por archivo también actúan con el cifrado apagado. No borran nada, pero lo que quede sin subir en un archivo bloqueado no tiene una salida validada. Por eso se cita en el punto 2.
+
+**2. Cierre de sesión con operaciones pendientes y cierre forzado.**
+
+- Hoy, con la base en claro: al cerrar sesión, o cuando la sesión termina con la app abierta, se borran los datos y la cola. Lo que no se subió se pierde sin aviso. Un cambio que la API rechaza o que entra en conflicto sale de la cola con un aviso pasajero.
+- Qué falta: decidir la propuesta 3 y el cierre forzado de la sesión (decisión 4, sin propuesta).
+- Condiciona: habilitar la venta sin conexión, la subfase 6.6 de la app. De esta lista, es el punto que afecta directamente a que una venta hecha sin conexión se conserve, y aplica con la configuración actual.
+- No impide desarrollar la Fase 6. Es una condición antes de habilitar ese flujo.
+
+**3. Dependencia alfa y versión del servicio.**
+
+- Qué falta: decidir si se depende del modo de peticiones, que es alfa según el SDK, y si se actualiza el servicio de `dev`, que sigue en 1.23.0 y no ofrece ese modo («Lo que falta para autorizar la transición»).
+- Condiciona: autorizar el paso de la base en claro a la cifrada. Con ese paso apagado, la app no usa el modo de peticiones.
+
+**4. Pruebas pendientes en dispositivo.**
+
+- Qué falta, del paso a la base cifrada: el cambio de negocio a medio paso y el cierre de sesión a medio paso sin API o con cambios sin subir.
+- Qué falta, del ciclo de liberación de bases: volver a entrar mientras la base anterior todavía se suelta, la recreación de la actividad de Android y el cierre de la base cifrada dentro del paso. Sus correcciones están publicadas en `e484a47` y comprobadas solo con pruebas automáticas.
+- Qué falta, del cifrado: la compilación normal de la app con SQLCipher activo, una llave que no abre su base con el formato actual, un conflicto en un campo del producto desde otro dispositivo, y el rendimiento en otro dispositivo, con un catálogo mayor y midiendo la memoria.
+- También siguen abiertas las tres observaciones del ensayo del 2026-12-22.
+- Fuera del cifrado, «Pendiente» conserva además la prueba de la inactivación vencida con dos transacciones simultáneas y en un dispositivo. No condiciona ninguna habilitación de esta lista.
+- Condiciona: activar el cifrado en la instalación principal. Son parte de los pasos 1 y 3 de la propuesta 2.
+- Las correcciones del ciclo de liberación ya actúan con el cifrado apagado. Verlas en un dispositivo no es requisito para empezar la Fase 6; queda anotado que hoy solo las respaldan pruebas automáticas.
+
+**5. Decisión de cifrado web.**
+
+- Qué falta: elegir la opción A o la B («Web: la llave no puede quedarse en el navegador»). Si se elige la A, faltan también su implementación y sus pruebas en el navegador.
+- Condiciona: cifrar la base en el navegador. Mientras no se decida, esa base queda en claro. No condiciona Android.
+- Aparte, no se analizó el caso de dos pestañas del navegador sobre la misma base. No se demostró ningún efecto. Queda anotado para cuando se habilite la venta sin conexión en el navegador.
+
 ## Pendiente
 
 - Decisión del propietario sobre la web (A o B).
@@ -1106,11 +1202,11 @@ Con la opción A, las bases que quedan de otras cuentas además van cifradas. Si
 - **Unidades de medida sin conexión:** corregido en companion-app el 2026-12-21 (arriba). En la tablet se comprobaron la apertura en frío sin red y los dos casos de reconexión, con el formulario abierto y estando en Inicio (arriba). Commits `9bb1783` (companion-app) y `b106674` (companion-api, este ADR), publicados el 2026-12-21. Los demás catálogos fijos de la API siguen sin copia en el dispositivo.
 - Instalar y probar la compilación normal de la app (con el complemento de Google y su paquete) con SQLCipher activo. Hoy solo se comprobó que compila sin él.
 - Lo mismo en el navegador si se elige la opción A.
-- El paso de la base actual a la cifrada (arriba). Está implementado en companion-app desde el 2026-12-21, apagado tras `EXPO_PUBLIC_LOCAL_DB_TRANSITION`, y probado con pruebas automáticas y en la tablet contra el servicio aislado (arriba). Commits `4cd8b17` (companion-app) y `2987a57` (companion-api, este ADR), publicados el 2026-12-22. La transición se probó con bases ficticias aisladas; no se migraron bases de la instalación principal. No está autorizado. Faltan: la revisión de las decisiones que tomó la implementación y de sus límites, la decisión sobre el modo de peticiones, que es alfa, y la actualización del servicio de `dev`. El cierre de sesión durante `preparando` se ensayó en la tablet el 2026-12-22 (arriba), con resultado conforme. De ese ensayo quedan abiertos: por qué el servicio siguió con conexiones de sincronización del dispositivo abiertas hasta 14 s después de cerrar sesión y si por ellas puede llegar algo cuando la réplica no está retenida; el texto legible que queda en el archivo en claro y en su diario después de vaciar las tablas; y la sesión ficticia que quedó abierta en la API de `dev`. Siguen sin ensayo en un dispositivo el cambio de negocio a medio paso y el cierre de sesión a medio paso sin API o con cambios sin subir. Volver a entrar con la misma cuenta mientras la base anterior todavía se suelta quedó corregido el 2026-12-22 solo con pruebas automáticas (arriba), sin commit: falta verlo en un dispositivo y decidir si la espera lleva un plazo. Si esa liberación falla, el archivo queda bloqueado mientras dure esa ejecución de la app (arriba, también solo con pruebas automáticas): la recuperación no está validada, ni tras reiniciar la app ni de otra forma, y cómo sale una persona de ese estado sigue sin decidirse.
+- El paso de la base actual a la cifrada (arriba). Está implementado en companion-app desde el 2026-12-21, apagado tras `EXPO_PUBLIC_LOCAL_DB_TRANSITION`, y probado con pruebas automáticas y en la tablet contra el servicio aislado (arriba). Commits `4cd8b17` (companion-app) y `2987a57` (companion-api, este ADR), publicados el 2026-12-22. La transición se probó con bases ficticias aisladas; no se migraron bases de la instalación principal. No está autorizado. Faltan: la revisión de las decisiones que tomó la implementación y de sus límites, la decisión sobre el modo de peticiones, que es alfa, y la actualización del servicio de `dev`. El cierre de sesión durante `preparando` se ensayó en la tablet el 2026-12-22 (arriba), con resultado conforme. De ese ensayo quedan abiertos: por qué el servicio siguió con conexiones de sincronización del dispositivo abiertas hasta 14 s después de cerrar sesión y si por ellas puede llegar algo cuando la réplica no está retenida; el texto legible que queda en el archivo en claro y en su diario después de vaciar las tablas; y la sesión ficticia que quedó abierta en la API de `dev`. Siguen sin ensayo en un dispositivo el cambio de negocio a medio paso y el cierre de sesión a medio paso sin API o con cambios sin subir. Volver a entrar con la misma cuenta mientras la base anterior todavía se suelta quedó corregido el 2026-12-22 solo con pruebas automáticas (arriba), en el commit `e484a47` de companion-app, publicado ese día: falta verlo en un dispositivo y decidir si la espera lleva un plazo. Si esa liberación falla, el archivo queda bloqueado mientras dure esa ejecución de la app (arriba, también solo con pruebas automáticas): la recuperación no está validada, ni tras reiniciar la app ni de otra forma, y cómo sale una persona de ese estado sigue sin decidirse.
 - **Edición de un registro recién dado de alta:** si se edita antes de que baje su primera versión, con conexión o sin ella, la edición sale con `version: null`, la API la rechaza con `datos_invalidos` y el cambio se pierde con un aviso pasajero (2026-12-21, arriba). Reproducido en la app completa con marcas. Corregido en companion-app el 2026-12-21 (arriba): la edición sale encadenada al alta que la API aceptó, con la versión 1. Una inactivación que se quedaría sin versión comprobada ya no se manda: se avisa para repetirla. Probado con una regresión de diecisiete casos y, en la tablet, con marcas, una categoría y un producto con dos presentaciones. La versión inicial, de la que ahora depende la app, la fijan dos pruebas nuevas de companion-api. Commits `b4eaf46` y `0e6b43a` (companion-app) y `3e5b854` (companion-api), publicados el 2026-12-22. La que la versión publicada ya hubiera preparado sin versión se descarta con el mismo aviso.
-- **Recreación de la actividad de Android con el proceso vivo:** identificada por lectura el 2026-12-22 (arriba). El registro de liberaciones y bloqueos ya no depende del almacén de sesión, comprobado con pruebas automáticas y sin commit. Falta provocarla en un dispositivo.
+- **Recreación de la actividad de Android con el proceso vivo:** identificada por lectura el 2026-12-22 (arriba). El registro de liberaciones y bloqueos ya no depende del almacén de sesión, comprobado con pruebas automáticas (commit `e484a47` de companion-app, publicado el 2026-12-22). Falta provocarla en un dispositivo.
 - **Dos pestañas del navegador sobre la misma base:** cada pestaña corre su propio JavaScript, con su almacén de sesión y su registro, y las dos abren el mismo archivo. Ningún registro en memoria lo cubre, ni antes ni después del cambio del 2026-12-22. No se analizó cómo coordina el SDK web las pestañas ni se reprodujo un efecto.
-- **Cierre de la base cifrada dentro del paso a cifrada:** revisado el 2026-12-22 (arriba). Al cancelarse el paso, su cierre y su descarte no pasaban por el registro y podían borrar la base, la llave y la marca de un paso nuevo de la misma cuenta. Corregido ese día solo con pruebas automáticas, sin commit: la apertura siguiente espera también al paso anterior. Falta verlo en un dispositivo; el ensayo en la tablet del 2026-12-22 salió conforme, pero no fija ese orden. Un paso cancelado que nunca termina deja esa base sin abrir en esa ejecución: si esa espera lleva un plazo sigue sin decidirse.
+- **Cierre de la base cifrada dentro del paso a cifrada:** revisado el 2026-12-22 (arriba). Al cancelarse el paso, su cierre y su descarte no pasaban por el registro y podían borrar la base, la llave y la marca de un paso nuevo de la misma cuenta. Corregido ese día solo con pruebas automáticas (commit `e484a47` de companion-app, publicado el 2026-12-22): la apertura siguiente espera también al paso anterior. Falta verlo en un dispositivo; el ensayo en la tablet del 2026-12-22 salió conforme, pero no fija ese orden. Un paso cancelado que nunca termina deja esa base sin abrir en esa ejecución: si esa espera lleva un plazo sigue sin decidirse.
 
 ## Consecuencias
 

@@ -70,5 +70,14 @@ Las tres pruebas comprueban cosas distintas, y ninguna de las dos en dispositivo
 
 ## Pendiente en Android
 
-- El resumen de permisos sin conexión (subfase 5.6 de la app), sin implementar: hoy el teléfono solo guarda el token de renovación en el almacén seguro, y el resumen llega de la API al abrir la sesión. Con la sesión abierta la app trabaja sin conexión; abrirla sin conexión no está cubierto ni se ha comprobado.
-- El cifrado con SQLCipher (subfase 5.7 de la app). El ADR 0005 sigue como propuesta.
+- **El resumen de permisos sin conexión (subfase 5.6 de la app) ya no está pendiente:** quedó implementado y comprobado en el HONOR el 2026-12-20.
+  - El teléfono guarda en el almacén seguro (`expo-secure-store`) el token de renovación y el resumen de la sesión como una sola unidad. Al abrir en frío renueva la sesión con la API, y usa el resumen guardado solo si falla la comunicación.
+  - En la prueba, como Almacenista y sin acceso a la API ni a PowerSync, la app reabrió en frío en Inicio con su menú, la lista con sus 17 productos y el detalle, sin las acciones que ese rol no tiene. La API no recibió ninguna petición. Al reconectar llegaron `/auth/refresh/` y luego `/sync/token/`.
+  - Límites: una instalación anterior, que solo tiene el token, no abre sin red hasta que la API renueve su sesión; si el almacén seguro no puede leer o guardar la sesión, la app no la abre; y la web no cambia (ver «Límites conocidos en web», arriba).
+  - El detalle está en la subfase 5.6 del README de companion-app.
+- **El cifrado con SQLCipher (subfase 5.7 de la app)** quedó evaluado y documentado en el [ADR 0005](adr/0005-cifrado-de-la-base-local.md), aceptado en parte desde el 2026-12-22:
+  - la evaluación de Android queda aceptada;
+  - las decisiones operativas siguen como propuestas;
+  - la activación en la instalación principal no está autorizada.
+
+  El cifrado sigue apagado: la base del teléfono se guarda sin cifrar. Lo que sigue pendiente está en [«Pendientes que condicionan habilitaciones futuras»](adr/0005-cifrado-de-la-base-local.md#pendientes-que-condicionan-habilitaciones-futuras).
