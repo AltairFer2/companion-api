@@ -505,7 +505,7 @@ Lo que dicen la documentación oficial y los paquetes instalados (`@powersync/re
 
 ### Android: paso de la base actual a una cifrada sin perder la cola
 
-**Revisada el 2026-12-21** contra el código de `9bb1783` y con una sonda del punto de control (abajo). Sigue siendo una propuesta: no está implementada, no se migró ninguna base y no queda autorizada mientras falte la prueba del final de este apartado.
+**Revisada el 2026-12-21** contra el código de `9bb1783`, con una sonda del punto de control y con tres pruebas de la vía pública en una copia aislada del servicio (abajo). Sigue siendo una propuesta: no está implementada, no se migró ninguna base y no queda autorizada. Las pruebas cubren la espera del punto y la app completa en el modo de peticiones; lo que falta para autorizarla está al final de este apartado.
 
 Hoy cada persona en cada negocio tiene `companion_<entorno>_<negocio>_<persona>.db` en claro, con su cola de cambios sin subir (`ps_crud`). Ni SQLCipher ni PowerSync cifran una base que ya existe: la base cifrada es otro archivo, con otro nombre. El código actual no hace este paso: con el cifrado activo, una base nueva nace cifrada con el nombre de siempre y un archivo en claro que ya existe se sigue usando en claro.
 
@@ -578,7 +578,7 @@ La propuesta se limita al flujo con conexión. Sin conexión, la app sigue con l
 
 **La ruta interna queda como diagnóstico.** La llamada directa a `/write-checkpoint2.json` y el campo `internal_last_applied_checkpoint_request_id` no son API pública y pueden cambiar sin aviso en una actualización. Sirven para sondas como esta y para investigar una falla; la transición no los usa como condición ni como sustituto de la vía pública.
 
-**Pendiente antes de autorizar la transición: la vía pública, en aislamiento.** El paso 4 necesita `requestCheckpoint()` y su `waitForSync()` en el modo de peticiones, que el servicio de `dev` no ofrece. Falta una prueba con una copia aparte del servicio en una versión compatible (1.24.0 o posterior, según el SDK), con bases ficticias y un APK aislado, sin cambiar el servicio de `dev` ni las dependencias del repositorio. Actualizar cualquiera de los dos es otra decisión, posterior a esta prueba. Para autorizar la transición tendría que demostrar:
+**Qué tenía que demostrar la vía pública, en aislamiento.** El paso 4 necesita `requestCheckpoint()` y su `waitForSync()` en el modo de peticiones, que el servicio de `dev` no ofrece. Por eso se probó con una copia aparte del servicio en una versión compatible (1.24.0 o posterior, según el SDK), con bases ficticias y APK aislados, sin cambiar el servicio de `dev` ni las dependencias del repositorio. Actualizar cualquiera de los dos es otra decisión, posterior a estas pruebas. Para autorizar la transición tenía que demostrar:
 
 1. **Que la espera no se resuelve antes de tiempo.** Con la replicación retenida un tiempo conocido después de que la API aceptó la escritura, `waitForSync()` sigue pendiente y la segunda base sigue en la versión anterior. Al soltarla, se resuelve y la segunda base ya tiene la versión esperada. Ninguna resolución anticipada en todas las rondas.
 2. **Que la prueba detecta la falla.** Sin esperar el punto, el mismo recorrido encuentra a la segunda base atrasada.
@@ -587,7 +587,180 @@ La propuesta se limita al flujo con conexión. Sin conexión, la app sigue con l
 5. **Que el modo de peticiones no cambia el resto.** La descarga inicial, la subida de la cola con sus llaves de idempotencia y la reconexión funcionan igual, y cada operación aceptada se aplica una sola vez en la API.
 6. **Con qué evidencia.** El número de rondas, las versiones del SDK y del servicio y el registro del servicio, con la posición de replicación de cada punto posterior a su escritura.
 
-Aun con esa prueba, el modo de peticiones es alfa según el SDK: depender de él es una decisión del propietario, y la prueba se repite al actualizar el SDK o el servicio. Si la vía pública no lo demuestra, la transición no se autoriza.
+**Montaje común de las dos pruebas (2026-12-21).**
+
+- **Servicio aislado.** PowerSync `v1.32.2`, compilado desde su código en una carpeta aparte, en el puerto 8092, con ranura de réplica y base de almacenamiento propias. El servicio de `dev` siguió en 1.23.0 en el 8080, sin tocar: al terminar todavía respondía 404 a `/sync/checkpoint-request`.
+- **SDK.** El instalado: `@powersync/react-native` 2.4.4 y `@powersync/common` 2.5.1.
+- **Dos bases ficticias en la Tab A7 Lite,** creadas por un arnés que solo existió en copias de prueba del proyecto. La base A, en claro, sube por `/sync/upload/` a la API de `dev`. La base B es nueva, cifrada con SQLCipher y una llave cruda propia, y solo descarga. Las dos se conectan al servicio aislado con `checkpointMode: 'requests'`.
+- **Replicación retenida.** Un programa intermedio entre el servicio aislado y PostgreSQL guarda lo que PostgreSQL manda por la conexión de réplica de ese servicio hasta que se le pide soltarlo. La ranura del servicio de `dev` siguió avanzando.
+- **Control sin espera.** Después de que la API acepta, y antes de pedir el punto, se lee B tal como está.
+- **El archivo de B** no empieza con el encabezado de SQLite y sin su llave se reconoce como cifrado, en todas las corridas.
+
+**Primera prueba: la espera con la replicación retenida (seis rondas).** APK `app-release-q57punto-57q-2026-12-21.apk`, paquete `com.mitsu.companion.q57punto`, 43 456 031 bytes, SHA-256 `fa6428aac33219e189b11fd6917e2356fab2cc94260b624c83fcb596dd06aa2b`. A subía ediciones del producto ficticio «PRUEBA VOLUMEN 0001». Dos corridas, con la replicación retenida 12 y 35 s:
+
+| Corrida | Ronda | Versión esperada | B sin esperar | Muestras con la espera pendiente | Punto confirmado tras soltar |
+| --- | --- | --- | --- | --- | --- |
+| 1 (12 s) | 1, con B recién creada | 14 | 13 | 12 de 12 | 69 ms |
+| 1 | 2 | 15 | 14 | 12 de 12 | 57 ms |
+| 1 | 3, dos ediciones seguidas | 17 | 15 | 12 de 12 | 66 ms |
+| 1 | 4 | 18 | 17 | 12 de 12 | 46 ms |
+| 2 (35 s) | 2 | 22 | 21 | 35 de 35 | 60 ms |
+| 2 | 3, dos ediciones seguidas | 24 | 22 | 35 de 35 | 53 ms |
+
+- **Ninguna resolución anticipada.** En las seis rondas la espera siguió pendiente mientras duró la retención y, al confirmarse el punto, B tenía la versión esperada.
+- **El control detectó el atraso** en las seis, con B mostrando `connected: true` y `hasSynced: true`. Estar conectada y con la descarga inicial terminada no prueba que la última escritura llegó.
+- **Rondas sin retención,** para comparar: el punto se confirmó en 308, 294, 325 y 164 ms, sin atraso. La primera sincronización de una B nueva tardó 2,7 s.
+- **Registro del servicio** (corrida 2, ronda 2, hora UTC): B pidió el punto 3 a las 23:08:22.502 con la posición `E35AA7B8`. La replicación se soltó a las 23:08:58.017 y el servicio anotó «Updated checkpoint: 4350 | write: 3» a las 23:08:58.056. Durante la retención la ranura aislada no avanzó.
+- **El SDK repite la petición.** Volvió a mandar la petición pendiente cada 10 s, tres veces en 35 s, sin resolverla.
+- **Una aplicación por edición.** 12 ediciones, ningún rechazo. La versión del producto pasó de 13 a 25 y su descripción quedó restaurada.
+- **Observación sin causa determinada.** Con la replicación retenida desde antes de crear B, su primera sincronización tardó 21,4 s y terminó en la versión anterior. No se investigó.
+
+**Segunda prueba: la espera interrumpida, con un alta, una edición y una inactivación (nueve interrupciones).** Paquete `com.mitsu.companion.s57punto`. El mismo servicio compilado, con otra ranura y otra base de almacenamiento. Todo lo nuevo se preparó en `D:\COMPANION\57s`.
+
+- **Cada tanda.** Con la replicación retenida, A encola sin conexión tres transacciones sobre marcas ficticias («PRUEBA 57S …»): un alta, la edición de una marca que ya existía y la inactivación de otra. Al reconectar suben las tres y la API las acepta. B pide el punto, espera, y la espera se interrumpe.
+- **Las tres interrupciones.**
+  - **Corte de red:** se corta la conexión de B con el servicio.
+  - **Cierre de la app:** `am force-stop` desde la PC; se comprobó que el proceso ya no existía antes de reabrirla.
+  - **Plazo vencido:** se cancela la espera con la señal de `waitForSync({ signal })`.
+- **Confirmación.** Lo único que escribe la marca de «confirmado» es la resolución de `waitForSync()`. Se guarda fuera de la base, para leerla después de un cierre.
+- **Recuperación.** Con la replicación todavía retenida, B pide un punto nuevo. Se comprueba que sigue pendiente, se suelta la replicación y se leen los tres registros en B y en la API.
+- **Tres corridas.** La primera con el orden corte, cierre y plazo, y el plazo a los 6 s. La segunda y la tercera con el orden plazo, cierre y corte, y el plazo a los 12 s.
+
+| Interrupción | Veces | Qué pasó con la espera | Marca de confirmado | B al interrumpirse | Punto nuevo con la replicación retenida | Confirmado tras soltar |
+| --- | --- | --- | --- | --- | --- | --- |
+| Corte de red | 3 | Rechazada a los 3,1 a 4,1 s: «Sync error while waiting for checkpoint request» | Ausente en las 3 | Sin el alta, con el nombre anterior y con la marca por inactivar todavía activa | Pendiente en 16 de 16 muestras | 112, 233 y 109 ms |
+| Cierre de la app | 3 | Se perdió con el proceso, 7 a 10 s después de pedirla | Ausente en las 3, leída al reabrir | Igual, leída al reabrir y antes de conectar | Pendiente en 16 de 16 | 116, 235 y 224 ms |
+| Plazo vencido | 3 | Rechazada con el motivo de la cancelación a los 6,0 y 12,0 s; B siguió conectada | Ausente en las 3 | Igual | Pendiente en 16 de 16 | 122, 110 y 223 ms |
+
+- **Ninguna espera interrumpida quedó confirmada:** 9 de 9. La petición seguía con `hasSynced: false` y B seguía en el estado anterior, también después de reconectar o de reabrir.
+- **El control sin espera detectó el atraso** en las 9 tandas, otra vez con B conectada y con `hasSynced: true`.
+- **El punto nuevo.** En las 9 siguió pendiente mientras la replicación estuvo retenida y se confirmó entre 109 y 235 ms después de soltarla.
+- **Los tres registros después del punto nuevo.** En 8 de las 9 tandas B quedó con el alta en versión 1, la edición con su nombre nuevo y una versión más, y la marca inactivada fuera de sus datos activos, igual que la API. En la otra tanda la API rechazó la edición (abajo) y B quedó como la API: con el alta, con la inactivación y con el nombre anterior.
+- **Una sola aplicación.**
+  - 51 `POST /sync/upload/` para 51 transacciones, 17 por corrida: 4 altas de preparación, 9 de las tandas y 4 inactivaciones de limpieza. Interrumpir la espera y pedir puntos nuevos no repitió ningún envío.
+  - En PostgreSQL quedaron 21 marcas de prueba, con 21 nombres y 21 identificadores distintos. La versión de cada una avanzó uno por operación aceptada: las editadas terminaron en 5, 4 y 5, y las demás en 2.
+  - Todas quedaron inactivas. Las marcas activas de `dev` son 49, las mismas que antes.
+- **Registro del servicio** (tercera corrida, hora UTC). El servicio solo anotó un punto de escritura de B con el número del punto nuevo:
+
+| Interrupción | Punto interrumpido | El SDK lo repite | Punto nuevo | Se suelta la replicación y el servicio anota |
+| --- | --- | --- | --- | --- |
+| Plazo vencido | 3, a las 00:23:44.779 (`E3844D18`) | 00:23:59.790 y 00:24:09.933, ya cancelada la espera | 4, a las 00:24:11.212 | «write: 4» a las 00:24:17.491 |
+| Cierre de la app | 5, a las 00:24:21.471 (`E3854518`); cierre a las 00:24:28.7 | 00:24:43.658, al reabrir | 6, a las 00:24:43.771 | «write: 6» a las 00:24:50.063 |
+| Corte de red | 7, a las 00:24:54.094 (`E386A3C0`) | 00:25:11.809, al reconectar | 8, a las 00:25:13.473 | «write: 8» a las 00:25:19.744 |
+
+- **La petición sobrevive a la interrupción; la espera no.** El SDK guarda la petición sin confirmar y la vuelve a mandar después de cancelar la espera, de reconectar y de reabrir la app. Por eso la transición no puede apoyarse en una petición anterior: solo cuenta un `waitForSync()` resuelto en la misma apertura y, después de cualquier interrupción, se pide un punto nuevo.
+- **Un defecto del arnés en la segunda corrida.** En su primera tanda, A encoló la edición sin haber recibido la versión vigente de la marca que acababa de dar de alta: el arnés solo confirmaba la preparación en B. El registro del servicio muestra que el punto de A no se había confirmado cuando se retuvo la replicación. La edición viajó sin `version` y la API la rechazó (una respuesta de 255 bytes entre las de 126); la inactivación, que no exige versión, se aceptó. La respuesta de rechazo no se conservó. En la tercera corrida A confirma su propio punto antes de cada tanda y no hubo rechazos. La app completa llega a ese mismo orden por su cuenta: quedó reproducido en la tercera prueba (abajo).
+- **APK.** Corridas 1 y 2: `app-release-s57punto-57s-2026-12-21.apk`, 43 632 087 bytes, SHA-256 `dd69ce8bb532d485766a37ea89cabc906be159113e7a6f0eeae33867e0540d51`. Corrida 3, con el arnés corregido: `app-release-s57punto-57s-b-2026-12-21.apk`, 49 080 824 bytes, SHA-256 `eca448cffec393cc3c986642c3950cd70e481af7bd865d2007e61a0a90dff97b`.
+- **Al terminar,** el arnés borró sus bases y la llave de B, se cerró la sesión ficticia, el APK se desinstaló y se quitó la ranura aislada. La copia compilada del servicio y la evidencia se conservan fuera del repositorio. No se tocó ninguna base existente, el servicio de `dev` ni el código del repositorio.
+
+**Tercera prueba: la app completa en el modo de peticiones (2026-12-21).** Para el punto 5, que las dos primeras dejaban a medias.
+
+- **APK.** `app-release-t57completa-57t-2026-12-21.apk`, paquete `com.mitsu.companion.t57completa`, 43 425 927 bytes, SHA-256 `306a1c3f4681c57b18d72dbc922bd599ec85b46d42ef12caed3fe2e7ab3399dd`. Es la app de `b61d3c0` con una sola opción añadida al conectar, `checkpointMode: 'requests'`, y con el cifrado activo como en las otras copias de prueba. Se compiló en `D:\COMPANION\57s\c57`; el repositorio no cambió.
+- **Montaje.** El mismo servicio aislado `v1.32.2`, con otra ranura y otra base de almacenamiento, y el mismo retenedor de la replicación. Además, un intermediario en la PC entre la tablet y la API de `dev`:
+  - Reenvía todo sin cambiarlo, salvo `endpoint` en la respuesta de `/sync/token/`, que apunta al servicio aislado.
+  - Registra cada `POST /sync/upload/` con su contenido, su SHA-256 y la respuesta de la API. No registra encabezados ni tokens.
+  - Puede cortar la red hacia la API y retener una respuesta: la petición llega a la API, la API responde y la conexión con la tablet se cierra sin entregarla.
+- **Recorrido.** Todo se hizo desde las pantallas de la app, con marcas ficticias («PRUEBA 57T …») del negocio de prueba.
+
+| Paso | Qué se hizo | Resultado |
+| --- | --- | --- |
+| Descarga inicial | Inicio de sesión con la base recién creada | La app se conectó al servicio aislado y pidió su primer punto, que el servicio confirmó. La lista mostró 25 marcas, las mismas que están activas en PostgreSQL para ese negocio |
+| Alta con conexión | «PRUEBA 57T BASE» | Aceptada con la llave `…:1`. Versión 1 |
+| Guardado sin red | Con la red cortada hacia la API y hacia el servicio, se editó el nombre | La app avisó «Sin conexión» y guardó. Un intento de subida se cortó en el intermediario y no llegó a la API. El cambio se veía en la lista |
+| Reconexión | Se restableció la red | La subida salió a los 1,4 s con la llave `…:2` y `version: 1`, y la API la aceptó. La sincronización se reanudó y el servicio confirmó el punto 3. Versión 2 |
+| Reenvío forzado | Se editó otra vez y se retuvo la respuesta de la API | Abajo |
+| Alta y edición antes de su primera versión | Dos variantes | Abajo: la API rechaza la edición |
+| Inactivación | Las tres marcas de prueba, desde la app | Aceptadas con las llaves `…:8` a `…:10` |
+
+- **El reenvío.**
+  - Primer envío: llave `9a0d90b9-25b1-401a-bd8a-125497331774:3`, edición con `version: 2`, 211 bytes, SHA-256 `e14ba2ec44ef12b292212d9d9d283adcf0f72b56cc92a05bd2fd3e104c49911a`. La API respondió 200 «accepted» y la tablet no recibió esa respuesta.
+  - Reintento de la app, 6,6 s después: la misma llave y el mismo contenido, byte por byte (el mismo SHA-256). La API respondió 200 «accepted».
+  - En PostgreSQL la versión pasó de 2 a 3, una sola vez, y la hora de actualización quedó en la del primer envío.
+  - Después el servicio confirmó el punto que la app pidió tras esa subida.
+- **Una sola aplicación.** 11 `POST /sync/upload/` para 10 transacciones: la única repetida es la del reenvío. 8 aceptadas y 2 rechazadas. Versiones finales: 4 en la marca base (alta, dos ediciones e inactivación) y 2 en las otras dos. Las tres quedaron inactivas y las marcas activas de `dev` siguen en 49.
+- **Puntos de control.** La app pidió diez puntos, al conectar y después de subir, y el servicio confirmó hasta el décimo. El quinto se pidió con la replicación retenida y quedó cubierto por el sexto, como en la segunda prueba.
+
+**Defecto encontrado: editar un registro recién dado de alta antes de que baje su primera versión.** No lo causa el modo de peticiones: está en la subida de la app, que es la misma en los dos modos. Solo se ejecutó en este modo.
+
+- **Con conexión y la replicación retenida.** La app dio de alta «PRUEBA 57T ALTA» y la API la aceptó. Antes de que bajara su versión, se editó el nombre. La app mandó:
+
+  ```json
+  {
+    "key": "9a0d90b9-25b1-401a-bd8a-125497331774:5",
+    "table": "ope_marca",
+    "action": "update",
+    "id": "8f3a17d3-f929-4542-98fe-3f1136bc0b18",
+    "payload": { "name": "PRUEBA 57T ALTA EDITADA", "version": null }
+  }
+  ```
+
+  La API respondió 200 con la operación rechazada:
+
+  ```json
+  {
+    "status": "rejected",
+    "error": {
+      "code": "datos_invalidos",
+      "message": "Revisa los datos enviados.",
+      "fields": { "version": ["Este campo no puede ser nulo."] }
+    }
+  }
+  ```
+
+- **Sin conexión, sin retener nada.** Con la red cortada se dio de alta «PRUEBA 57T SINRED ALTA» y se editó. Al reconectar, el alta se aceptó y la edición, que salió 0,2 s después con `version: null`, se rechazó con el mismo error.
+- **Lo que ve la persona.** Un aviso pasajero, «El servidor no guardó el cambio: Revisa los datos enviados.», que ya no estaba a los 6 s. La lista siguió mostrando el nombre editado hasta que bajó la versión del servidor; entonces volvió al nombre del alta. El cambio se pierde.
+- **Por qué.** Una edición sale con la `version` que tenía la fila local al guardar. Una fila creada en el dispositivo no tiene versión hasta que baja la del servidor, y la cadena de versiones aceptadas solo se anota cuando el envío llevó una versión, así que un alta no la empieza. La API exige la versión al editar; al inactivar no, y por eso la inactivación sin versión sí se acepta.
+- **Estado.** Esta prueba no cambió código. Se corrigió después, el mismo día, en companion-app (abajo).
+
+**Corrección del alta editada (2026-12-21, en companion-app; commits locales `b4eaf46` y `0e6b43a`, sin publicar).**
+
+- **Qué cambia.** La cadena de versiones aceptadas (`local_version_aceptada`) empieza también en el alta que la API aceptó. Lo que se guarde de ese registro antes de que baje su versión sale con la versión en que la API deja un alta, la 1, y cada guardado aceptado después, con la siguiente. Un alta rechazada no anota nada. Un envío ya preparado para reintento no se recalcula: sale con su llave y su contenido. Si la edición se guardó diciendo que la fila no tenía versión, no se toma después la de la fila: pudo bajar con el cambio de otro dispositivo, y mandarla lo pisaría sin conflicto. Una entrada que no dice nada (solo cambiaron presentaciones, o no trae metadatos) sigue saliendo con la versión de la fila, como antes. Una inactivación que se quedaría sin versión no se prepara ni se manda: la API inactiva sin comprobar nada cuando no la recibe, para los clientes que no la mandan, y eso pisaría lo que otro dispositivo haya cambiado. La app la da por atendida y avisa «No se inactivó un registro: este dispositivo no tenía confirmada su versión y pudo haber cambiado. Revisa cómo quedó y, si todavía corresponde, inactívalo de nuevo.»; al bajar, el registro vuelve a verse como está en el servidor y la persona repite la acción, ya con versión. Cambian `src/core/sync/upload.ts`, el aviso en `SyncProvider.tsx` y su texto, y un comentario de `schema.ts`. No cambian el esquema local, la API ni su contrato.
+- **Por qué la 1.** La pone la base: el disparador `sis.llenar_auditoria` (migración 0002) fija `version = 1` al insertar y solo la sube al actualizar. Las tres tablas que la app sube (categorías, marcas y productos con sus presentaciones) se crean con una inserción, y el alta no vuelve a guardar el registro. En `dev`, los productos que la API creó con una a tres presentaciones están en versión 1. La respuesta de la subida no devuelve la versión; devolverla sería un cambio de contrato y no hizo falta.
+- **Si eso dejara de cumplirse.** La edición llegaría con una versión que no es la vigente y saldría en `conflicto_version`: se pierde ese cambio, con aviso, y no se pisa nada. Para que no pase sin avisar, dos pruebas de companion-api (`modules/sync/tests/test_sync.py`, commit local `3e5b854`, sin publicar) fijan la versión 1 al crear una marca, una categoría y un producto con tres presentaciones, por la subida y por la API directa, y que una edición con esa versión se acepta.
+- **Regresión.** `src/core/sync/uploadCreated.test.ts`: diecisiete pruebas que arman la cola con lo que escriben los guardados de la app y la suben contra una API simulada que responde como la real (exige versión al editar, compara versiones, repite por llave). De las nueve primeras, antes del arreglo fallaban 7 con `version: null`; con el arreglo pasan. Cubren: alta y edición sin conexión; edición después de aceptada el alta; alta, dos ediciones e inactivación seguidas (versiones 1, 2 y 3); app cerrada después de aceptada el alta; alta repetida idéntica cuando se perdió su respuesta; edición de otro dispositivo en medio (`conflicto_version`); alta rechazada (no inicia la cadena); envío preparado que se repite sin cambiarlo; y un producto al que solo le cambiaron una presentación. Otras cinco son de la versión que baja antes de subir: con el alta aceptada en versión 1 y la fila local ya en la versión 2 de otro dispositivo, la edición y la inactivación guardadas sin versión salían con la 2 y pisaban ese cambio; ahora salen con la 1, dan `conflicto_version` y queda lo del otro. Las tres restantes fijan que una entrada sin metadatos, con metadatos sin versión o ilegibles sale con la versión de la fila. Las tres últimas reproducen la cola que deja la versión publicada: alta ya confirmada y sin apuntar, e inactivación pendiente guardada sin versión. Antes salía con `version: null` y la API la aplicaba encima del cambio de otro dispositivo; ahora no se prepara ni se manda, se avisa, la cola sigue y, al repetirla con la versión que ya bajó, se aplica. La tercera es la inactivación sin versión que ya estaba preparada: tampoco se repite, se descarta con el mismo aviso y no queda en la tabla de envíos. Otra prueba, en `SyncProvider.test.tsx`, comprueba el aviso. Suite completa de la app: 780 pruebas en 60 suites; ESLint, Prettier y tipos, limpios. La de la API: 462 pruebas; ruff y mypy, limpios.
+- **En la tablet.** APK `app-release-u57alta-57u-2026-12-21.apk`, paquete `com.mitsu.companion.u57alta`, 43 426 091 bytes, SHA-256 `a91972e6a25ab69994138863d3e2a46367d523ebcfd0964eddf54f52a2ec926a`: el código del repositorio con el arreglo, en el modo de siempre, contra el servicio habitual de `dev` (1.23.0) y sin cifrado, compilado en la copia de `D:`. Entre la tablet y la API, el mismo intermediario, que ahora también detiene una subida antes de que llegue a la API. Marcas ficticias «PRUEBA 57U …», todo desde las pantallas de la app; cliente `7ab39b12-6b9a-4c2f-bd66-702a0b1c26b4`.
+
+| Caso | Qué se hizo | Qué subió la app | Resultado |
+| --- | --- | --- | --- |
+| A. Alta y edición sin red | Con la red cortada hacia la API se dio de alta la marca y se editó. Se restableció la red | `…:1`, alta. 0,25 s después `…:2`, edición con `version: 1` | Las dos aceptadas. Versión 2 con el nombre editado |
+| B. App cerrada tras aceptar el alta | Igual, pero al volver la red la edición se detuvo antes de llegar a la API, con el alta ya aceptada y respondida. Se cerró la app a la fuerza y la edición detenida se tiró. Se abrió la app | `…:3`, alta. `…:4`, edición con `version: 1`, dos veces: la detenida y, 18 s después, la de la app reabierta, con la misma llave y el mismo SHA-256 `c10c388f3b27192fa633f25bf6d1997e1f8e039fec4f9882e5c6cce00accff7e` | Aceptada. La versión pasó de 1 a 2 una sola vez |
+| C. Otro dispositivo edita en medio | Igual, y con la edición detenida otra sesión de la misma cuenta cambió el nombre por la API (versión 2). Se soltó la edición | `…:5`, alta. `…:6`, edición con `version: 1` | Rechazada con `conflicto_version`. Quedó el nombre del otro dispositivo, en versión 2. La app avisó «Un cambio que hiciste sin conexión se descartó: otra persona cambió ese registro antes. Quedó guardada su versión.» y la lista mostró ese nombre |
+| D. Categoría: alta y edición sin red | Con el segundo APK (abajo). Igual que A, con «PRUEBA 57U CATEGORIA» | `…:1`, alta. 0,4 s después `…:2`, edición con `version: 1` | Las dos aceptadas. Versión 2 con el nombre editado |
+| E. Producto con dos presentaciones: alta y edición sin red | Con el segundo APK. Alta de «PRUEBA 57U PRODUCTO» con «Rayas» a 35.00 y «Cuadros» a 40.00; edición del nombre y del precio de «Cuadros» a 42.00 | `…:3`, alta con las dos presentaciones. 0,4 s después `…:6`, edición con el nombre, las dos presentaciones y `version: 1` | Las dos aceptadas. Producto en versión 2; presentaciones en 42.00 y 35.00, con el SKU que les puso el servidor |
+
+- **Segundo APK.** Los casos D y E se hicieron con `app-release-u57alta-57u-b-2026-12-21.apk`, 48 669 472 bytes, SHA-256 `2def3e522595f0750ff9401cd9989a084eb3f472440f17bd160ad9f9e95ac8b9`: el mismo montaje y el código del repositorio con los tres arreglos (la cadena desde el alta, la versión nula capturada y la inactivación sin versión). Cliente `8c077758-9faa-4406-a0df-8b9c2c93b93e`. 6 subidas para 6 transacciones, todas aceptadas; la categoría y el producto se inactivaron desde la app con `version: 2` y quedaron en versión 3.
+- **Una sola aplicación.** En los casos A a C, 10 `POST /sync/upload/` para 9 transacciones: la única repetida es la del caso B, y su primera copia no llegó a la API. 8 aceptadas y 1 en conflicto. Las tres marcas se inactivaron desde la app, con `version: 2`, y quedaron en versión 3. Las marcas activas de `dev` siguen en 49.
+- **Límites.** En la tablet, categoría y producto solo pasaron por el caso sin red (A); los casos B y C, solo con marcas. En el caso B la edición ya estaba en la cola al cerrar la app: editar después de reabrirla y antes de que baje la versión solo está en la regresión, igual que el alta rechazada, la versión que baja antes de subir y la inactivación sin versión comprobada. No se repitió en el modo de peticiones ni en el navegador; el código de la subida es el mismo. El aviso de la inactivación no nombra el registro, igual que el del conflicto.
+- **La inactivación sin versión ya preparada.** Si la versión publicada ya la había mandado y su respuesta no llegó, la app no la repite: la descarta con el mismo aviso (decisión del propietario, 2026-12-21). Es la única excepción a que un envío preparado se repite con su llave y su contenido. Si la API ya la había aplicado, al bajar el registro llega inactivo; si no le llegó, sigue activo y la persona la repite. El aviso dice «No se inactivó» en los dos casos. No se encontró ninguna en un dispositivo; solo está en la regresión.
+
+**Qué quedó demostrado y qué no.**
+
+| Punto | Estado | Con qué |
+| --- | --- | --- |
+| 1. La espera no se resuelve antes de tiempo | Demostrado | 6 rondas de la primera prueba y 9 puntos nuevos de la segunda, todos pendientes mientras duró la retención |
+| 2. La prueba detecta la falla | Demostrado | El control sin espera encontró a B atrasada en 15 de 15 |
+| 3. Cubre lo que hace la transición | Demostrado con marcas y un producto | B nueva y cifrada con llave cruda; ediciones, altas e inactivaciones; tres transacciones seguidas y el punto después de la última |
+| 4. Una interrupción no cuenta como punto alcanzado | Demostrado | 9 de 9, tres por cada interrupción |
+| 5. El modo de peticiones no cambia el resto | Demostrado con marcas, en la app completa | Descarga inicial, guardado sin red, reconexión y un reenvío con la misma llave y el mismo contenido, aplicado una vez (tercera prueba). El defecto del alta editada no depende del modo |
+| 6. Evidencia | Entregada | Rondas, versiones y registro del servicio, arriba |
+
+**Límites de las pruebas.**
+
+- Las dos primeras usan un arnés con dos bases; la tercera, la app completa. Ninguna es el código de la transición, que no existe.
+- La retención se hizo entre el servicio y PostgreSQL: es un atraso controlado, no uno real. El corte fue de la conexión de B con el servicio, en la PC; no se apagó la red de la tablet. El cierre fue forzado desde la PC; no se probó un reinicio del dispositivo.
+- La replicación estuvo retenida durante toda la interrupción. No se probó que los datos lleguen mientras B está cortada o cerrada.
+- En las dos primeras la tanda ya estaba aceptada cuando empezó la espera. La tercera interrumpe una subida una sola vez, reteniendo la respuesta; no se cerró la app a media subida en este modo.
+- La tercera solo usa marcas, un registro sin hijas: no cubre productos con presentaciones, ventas ni una sesión larga con renovación del token.
+- No se observó qué muestra la petición interrumpida después de soltar la replicación.
+- Una sola tablet, por USB y con los servicios en la misma PC. Tres corridas por interrupción y un solo recorrido de la app completa, manejada con toques desde la PC.
+- Solo el servicio `v1.32.2`; la 1.24.0, la mínima según el SDK, no se probó.
+
+**Lo que falta para autorizar la transición.** Las pruebas demuestran que la vía pública sirve para el paso 4 y que la app completa funciona en ese modo con marcas. No la autorizan:
+
+- El modo de peticiones es alfa según el SDK. Depender de él es una decisión del propietario, y las pruebas se repiten al actualizar el SDK o el servicio.
+- El servicio de `dev` sigue en 1.23.0, que no ofrece ese modo. Actualizarlo es otra decisión.
+- El defecto del alta editada antes de su primera versión (arriba) está corregido en companion-app, en commits locales sin publicar. No es del modo de peticiones, pero la transición depende de que la cola suba completa.
+- La transición no está implementada. Sus pruebas siguen abajo.
 
 **Pruebas de la transición cuando se implemente,** con datos ficticios:
 
@@ -703,7 +876,8 @@ Con la opción A, las bases que quedan de otras cuentas además van cifradas. Si
 - **Unidades de medida sin conexión:** corregido en companion-app el 2026-12-21 (arriba). En la tablet se comprobaron la apertura en frío sin red y los dos casos de reconexión, con el formulario abierto y estando en Inicio (arriba). Commits `9bb1783` (companion-app) y `b106674` (companion-api, este ADR), publicados el 2026-12-21. Los demás catálogos fijos de la API siguen sin copia en el dispositivo.
 - Instalar y probar la compilación normal de la app (con el complemento de Google y su paquete) con SQLCipher activo. Hoy solo se comprobó que compila sin él.
 - Lo mismo en el navegador si se elige la opción A.
-- El paso de la base actual a la cifrada (arriba), con sus pruebas, cuando se active el cifrado. No se ha probado: esta prueba empezó con una base nueva y no migró ninguna.
+- El paso de la base actual a la cifrada (arriba), con sus pruebas, cuando se active el cifrado. No está implementado ni autorizado y no se migró ninguna base. La espera del punto de control por la vía pública ya se probó en aislamiento el 2026-12-21, también interrumpida, y la app completa en ese modo con marcas (arriba). Faltan la decisión sobre el modo de peticiones, que es alfa, y la actualización del servicio de `dev`.
+- **Edición de un registro recién dado de alta:** si se edita antes de que baje su primera versión, con conexión o sin ella, la edición sale con `version: null`, la API la rechaza con `datos_invalidos` y el cambio se pierde con un aviso pasajero (2026-12-21, arriba). Reproducido en la app completa con marcas. Corregido en companion-app el 2026-12-21 (arriba): la edición sale encadenada al alta que la API aceptó, con la versión 1. Una inactivación que se quedaría sin versión comprobada ya no se manda: se avisa para repetirla. Probado con una regresión de diecisiete casos y, en la tablet, con marcas, una categoría y un producto con dos presentaciones. La versión inicial, de la que ahora depende la app, la fijan dos pruebas nuevas de companion-api. Commits locales `b4eaf46` y `0e6b43a` (companion-app) y `3e5b854` (companion-api), sin publicar. La que la versión publicada ya hubiera preparado sin versión se descarta con el mismo aviso.
 
 ## Consecuencias
 
