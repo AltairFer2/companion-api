@@ -1,6 +1,6 @@
 # ADR 0005: Cifrado de la base local de los dispositivos
 
-**Estado:** propuesto (2026-12-18; Android revisado el 2026-12-20). La opción A para web queda como propuesta; falta la decisión del propietario. El cifrado no está activado: la base local de la app hoy se guarda sin cifrar. En Android se comprobó, con apps de prueba aisladas en el HONOR, que una base cifrada con SQLCipher reabre sin conexión con su llave de SecureStore y que no se lee sin ella; y, con una compilación de la app completa contra `dev`, que la descarga inicial, la edición sin conexión, el reinicio y la subida de la cola funcionan sobre la base cifrada (abajo). El cifrado ya está en el código de la app, apagado: solo se activa en `dev`, con una variable, en una compilación de prueba que traiga SQLCipher y para bases nuevas. La instalación principal sigue sin cifrar. Lo que sí está hecho y comprobado es el trato de la base anterior y su cola.
+**Estado:** propuesto (2026-12-18; Android revisado el 2026-12-20). La opción A para web queda como propuesta; falta la decisión del propietario. El cifrado no está activado: la base local de la app hoy se guarda sin cifrar. En Android se comprobó, con apps de prueba aisladas en el HONOR, que una base cifrada con SQLCipher reabre sin conexión con su llave de SecureStore y que no se lee sin ella; y, con una compilación de la app completa contra `dev`, que la descarga inicial, la edición sin conexión, el reinicio y la subida de la cola funcionan sobre la base cifrada (abajo). El cifrado ya está en el código de la app, apagado: solo se activa en `dev`, con una variable, en una compilación de prueba que traiga SQLCipher y para bases nuevas. La instalación principal sigue sin cifrar. Lo que sí está hecho y comprobado es el trato de la base anterior y su cola. El paso de una base en claro a una cifrada también está en el código de la app desde el 2026-12-21, apagado tras otra variable, sin commit ni publicación y probado solo en aislamiento (abajo): no se migró ninguna base y no queda autorizado.
 
 ## Contexto
 
@@ -505,9 +505,9 @@ Lo que dicen la documentación oficial y los paquetes instalados (`@powersync/re
 
 ### Android: paso de la base actual a una cifrada sin perder la cola
 
-**Revisada el 2026-12-21** contra el código de `9bb1783`, con una sonda del punto de control y con tres pruebas de la vía pública en una copia aislada del servicio (abajo). Sigue siendo una propuesta: no está implementada, no se migró ninguna base y no queda autorizada. Las pruebas cubren la espera del punto y la app completa en el modo de peticiones; lo que falta para autorizarla está al final de este apartado.
+**Revisada el 2026-12-21** contra el código de `9bb1783`, con una sonda del punto de control y con tres pruebas de la vía pública en una copia aislada del servicio (abajo). Ese mismo día se implementó en companion-app, apagada tras una variable y probada solo en aislamiento (ver «Implementación», abajo). No se migró ninguna base, la instalación principal no la tiene y no queda autorizada: lo que falta para autorizarla está al final de este apartado.
 
-Hoy cada persona en cada negocio tiene `companion_<entorno>_<negocio>_<persona>.db` en claro, con su cola de cambios sin subir (`ps_crud`). Ni SQLCipher ni PowerSync cifran una base que ya existe: la base cifrada es otro archivo, con otro nombre. El código actual no hace este paso: con el cifrado activo, una base nueva nace cifrada con el nombre de siempre y un archivo en claro que ya existe se sigue usando en claro.
+Hoy cada persona en cada negocio tiene `companion_<entorno>_<negocio>_<persona>.db` en claro, con su cola de cambios sin subir (`ps_crud`). Ni SQLCipher ni PowerSync cifran una base que ya existe: la base cifrada es otro archivo, con otro nombre. Sin la variable del paso, el código no lo hace: con el cifrado activo, una base nueva nace cifrada con el nombre de siempre y un archivo en claro que ya existe se sigue usando en claro.
 
 La propuesta se limita al flujo con conexión. Sin conexión, la app sigue con la base en claro y lo intenta en otra apertura. Usa tres piezas por persona y negocio: la base en claro de hoy; la base cifrada, con otro nombre y su propia llave; y una **marca** en SecureStore con dos valores, `preparando` y `cifrada`. Una base que nació cifrada, como las de hoy, no tiene marca ni la necesita.
 
@@ -760,9 +760,9 @@ La propuesta se limita al flujo con conexión. Sin conexión, la app sigue con l
 - El modo de peticiones es alfa según el SDK. Depender de él es una decisión del propietario, y las pruebas se repiten al actualizar el SDK o el servicio.
 - El servicio de `dev` sigue en 1.23.0, que no ofrece ese modo. Actualizarlo es otra decisión.
 - El defecto del alta editada antes de su primera versión (arriba) está corregido en companion-app, en commits locales sin publicar. No es del modo de peticiones, pero la transición depende de que la cola suba completa.
-- La transición no está implementada. Sus pruebas siguen abajo.
+- La transición ya está implementada (abajo), sin commit ni publicación. Se probó en aislamiento y solo con marcas; sus límites y las decisiones que tomó la implementación esperan la revisión del propietario.
 
-**Pruebas de la transición cuando se implemente,** con datos ficticios:
+**Pruebas que la transición debe pasar,** con datos ficticios (el resultado está en «Implementación», abajo):
 
 - **Una sola aplicación.** Cada operación aceptada aparece una vez en la API, por su llave de idempotencia y su versión, en cada punto de corte de la secuencia.
 - **Una sola base escribible.** En cada estado de la marca y de los archivos, la función que elige la base entrega exactamente una o ninguna.
@@ -770,6 +770,87 @@ La propuesta se limita al flujo con conexión. Sin conexión, la app sigue con l
 - **Pérdida de la sesión.** Inyectada durante la subida, durante la descarga de la base cifrada y entre la verificación y la marca: no queda la marca `cifrada`, la base cifrada y su llave quedan borradas, y la base cifrada no hace ninguna petición con la sesión nueva.
 - **Plazo vencido antes de `disconnect()`.** Una API falsa retiene el `POST` más allá del plazo: la base en claro se entrega conectada, la base cifrada nunca se crea y, al soltar la respuesta, la operación queda aplicada una sola vez.
 - **Plazo vencido con la desconexión en curso.** Un `disconnect()` retenido: mientras no regresa, no se cierra la base en claro, no se crea la base cifrada ni la marca y no se acepta ninguna escritura. Al regresar, la base en claro se entrega reconectada, con una sola conexión.
+
+**Implementación en companion-app (2026-12-21).** Sin commit y sin publicar. Solo corre en `dev` y solo si se pide: la instalación principal no tiene el cambio, ninguna base se migró y el servicio habitual de `dev` sigue en 1.23.0, sin tocar.
+
+*Cómo se activa.* Con `EXPO_PUBLIC_LOCAL_DB_TRANSITION=requests`, que solo se acepta junto con `EXPO_PUBLIC_LOCAL_DB_ENCRYPTION=sqlcipher`. Sin ella nada cambia: una base en claro sigue en claro. Con el cifrado activo la marca se lee siempre, haya o no variable del paso, para no entregar la base equivocada.
+
+*Nombres.* La base cifrada es `<base>_cifrada.db`, su llave `<base>_cifrada_key` y la marca `<base>_transition`, donde `<base>` es `companion_<entorno>_<negocio>_<persona>`.
+
+*Qué ve la persona.* Mientras dura el paso, el marco de la app muestra «Protegiendo los datos de este dispositivo. Puede tardar un momento.» y las pantallas no existen: no hay dónde escribir. El aviso de «Sin conexión» calla durante el paso, porque la desconexión es deliberada; una pérdida real que siga en pie cuando el paso se deja para después sí se avisa.
+
+*Decisiones que tomó la implementación.* Son propuestas: esperan la revisión del propietario.
+
+1. **La base en claro no se cierra en el paso 2.** Después de `disconnect()` queda abierta y desconectada, sin entregarse a las pantallas, hasta que la marca dice `cifrada`. Así, si la sesión termina a medias, se le aplica la regla de cierre de hoy sin reabrirla, y si el paso se cancela, se reconecta la misma base. Es la única diferencia con la secuencia de arriba.
+2. **La marca `cifrada` no se borra.** Significa «la base de esta persona en este negocio es el archivo `_cifrada`». Al cerrar sesión se retiran la base y su llave, como hoy con cualquier base cifrada, y la marca se queda: en la siguiente entrada la base nace cifrada con ese nombre.
+3. **Los rechazos se anotan en una tabla del dispositivo** (`local_rechazo`), solo en una base en claro a la que se le ofrece el paso. Se muestran en un diálogo, «Cambios que no se guardaron», que la persona cierra con «Entendido»; hasta entonces el paso no empieza. Sin el paso, un rechazo sigue dejando el aviso pasajero de hoy.
+4. **La anotación de verificada** vive en otra tabla del dispositivo (`local_paso_a_cifrada`) dentro de la base cifrada, con su dueño.
+5. **Solo la conexión preparatoria de la base cifrada usa el modo de peticiones.** La base en claro y la base cifrada ya activa se conectan en el modo de siempre.
+6. **Un solo plazo por inactividad, de 30 s,** revisado cada 250 ms.
+7. **Sin conexión al abrir, el paso se deja para otra apertura** sin esperar el plazo, y la base en claro se entrega de inmediato.
+
+*Pruebas automáticas.* Las seis de la lista de arriba, más las de cada pieza: 94 pruebas nuevas en cuatro archivos (`transition`, `SyncProvider.transition`, `database`, `transitionMark`) y las que se ajustaron. La suite completa pasa: 64 archivos, 885 pruebas; ESLint, Prettier y TypeScript, sin avisos. 28 mutaciones del código del paso (quitar una espera, una comprobación o un borrado, o cambiar un orden): las 28 hacen fallar alguna prueba.
+
+| Prueba exigida | Cómo quedó cubierta |
+| --- | --- |
+| Una sola aplicación | Siete puntos de corte de la secuencia; en cada uno, la operación aparece una vez en la API falsa por su llave |
+| Una sola base escribible | Cada combinación de marca y archivos entrega una base o ninguna |
+| Marca ausente | La tabla, fila por fila: nada se borra, nada sube y nada se entrega |
+| Pérdida de la sesión | Durante la subida, durante la descarga y entre la verificación y la marca: sin marca `cifrada`, sin base cifrada ni llave, y sin peticiones con la sesión nueva |
+| Plazo antes de `disconnect()` | La base en claro se entrega conectada; la cifrada no se crea; la respuesta tardía se aplica una vez |
+| Plazo con la desconexión en curso | No se cierra, no se crea ni se entrega hasta que regresa; después, una sola conexión |
+
+*Prueba en la tablet* (Tab A7 Lite, por USB), con dos APK de la app completa compilados en `D:` con otro paquete: uno sin variables, que crea la base en claro como la instalación principal, y otro con el cifrado y el paso, instalado encima. El servicio fue la copia aislada `v1.32.2` de las pruebas de arriba; la API, la de `dev`, a través de un intermediario que cuenta los envíos. Todo con marcas ficticias, que al final quedaron inactivas.
+
+| Caso | Resultado |
+| --- | --- |
+| Base en claro con dos operaciones en cola (alta y edición hechas sin API) | Las dos subieron una vez por la base en claro antes de desconectarla. La marca `preparando` apareció antes que la llave y el archivo |
+| Réplica retenida: el punto de control no llega | A los 30 s el paso se canceló; la base cifrada, su llave y la marca se borraron y la base en claro volvió conectada |
+| App cerrada a la fuerza con `preparando` | Al abrir se descartó lo que quedó y el paso empezó de nuevo |
+| Réplica reanudada | Cambio completo: quedan solo `_cifrada.db` y sus diarios, la llave y la marca; el archivo ya no empieza con el encabezado de SQLite; la marca editada sin conexión se ve en la base cifrada, que solo pudo recibirla del servidor |
+| Uso después del cambio | Recibe una edición hecha desde otro dispositivo. Un alta y una edición sin API, con cierre forzado, subieron una vez al reabrir. No vuelve a mostrar el paso |
+| Cerrar sesión y volver a entrar | Se retiran la base y su llave y queda la marca; al entrar, la base nace cifrada |
+| Sin API al abrir | La base en claro se entrega de inmediato y el paso queda para después |
+| Edición vencida (otro dispositivo cambió el registro) | La API la rechaza una vez; queda anotada en la base, se muestra el diálogo y el paso no empieza. Tras un cierre forzado, el diálogo vuelve. Con «Entendido», la siguiente apertura hace el cambio |
+
+En el servidor, cada operación aceptada quedó aplicada una sola vez: nueve envíos en total, seis aceptados (dos altas, dos ediciones y las dos inactivaciones de la limpieza) y tres rechazados por versión, que no cambiaron nada. Del arranque de la conexión de la base en claro a la conexión normal de la base ya cifrada pasaron unos 4,4 s en las tres veces que se completó, con el catálogo de `dev` (una base de 4,5 MB).
+
+*Lo que la tablet encontró y ya está corregido.*
+
+- **El descarte no borraba nada.** `deleteAsync` de `expo-file-system` pide permiso sobre `archivo/..`, que Android solo concede dentro de `files/` y `cache/`; la carpeta de bases queda fuera. El borrado fallaba, la marca `preparando` se quedaba y la siguiente apertura dejaba la base bloqueada, con todos los archivos intactos. Ahora borra con `File.delete()` y, como ese «existe» responde «no» también cuando no pudo mirar, al final lista la carpeta: si algo sigue ahí, el borrado no se da por hecho. Las pruebas automáticas no lo veían porque el sistema de archivos es simulado.
+- **Aparecía «Sin conexión» durante el paso,** por la desconexión deliberada. Ya calla.
+
+*Límites.*
+
+- Una sola tablet, por USB, con todos los servicios en la misma PC, y solo marcas: no cubre productos con presentaciones, ventas ni un catálogo grande.
+- En la tablet no se probaron la pérdida de la sesión a medias, el cambio de negocio, la marca ausente con la base cifrada presente, un reinicio del dispositivo ni un corte real de red. Esos casos solo tienen pruebas automáticas.
+- El atraso del punto de control fue una retención controlada entre el servicio y PostgreSQL, no uno real.
+- Durante el primer intento del caso del rechazo alguien tocó «Entendido» en la pantalla de la tablet (el registro del sistema muestra un toque físico sobre el botón). El caso se repitió sin toques y es el que cuenta.
+- **Ventana después de la marca `cifrada`.** Si la sesión se pierde en los milisegundos que siguen a escribirla, la base cifrada se queda en el dispositivo hasta la siguiente apertura de esa persona.
+- **Una compilación sin cifrado después del cambio.** Crearía una base en claro nueva. La siguiente compilación con cifrado encontraba la marca `cifrada` y retiraba esa base en claro, como dice la recuperación de arriba, sin subir lo que tuviera en cola. Solo pasa si se apaga el cifrado después de activarlo, algo que hoy solo es posible en `dev`. Cerrado el 2026-12-22 (abajo): antes de retirarla se cuenta su cola.
+- Solo el servicio `v1.32.2`.
+
+Evidencia en `D:\COMPANION\57x`: los APK, los registros del servicio, del intermediario y de las mutaciones, y las capturas.
+
+*Comprobación añadida el 2026-12-22,* aprobada por el propietario. Sin commit y sin publicar. Con la marca `cifrada` y una base en claro presente, la app abre la base en claro solo para contar su cola, la cierra y decide:
+
+- **Cola vacía:** la retira y entrega la base cifrada, como antes. Es lo que deja el paso, que solo desconecta la base en claro con la cola vacía y ya no la entrega.
+- **Con cambios sin subir:** es el estado ambiguo de la tabla de arriba. Se conservan las dos bases y la llave, no se entrega ninguna, no sube nada y la marca no se toca.
+- **No se pudo abrir o contar:** la base queda bloqueada y todo se conserva. Sin saber qué guarda, no se retira.
+
+Es la segunda diferencia con la secuencia de arriba, que retiraba la base en claro sin mirarla. Cómo sale una persona de ese estado es la misma decisión abierta del estado ambiguo; en `dev` basta volver a abrir la compilación sin cifrado para que la cola suba. Tres pruebas nuevas y tres mutaciones más: la suite queda en 887 pruebas en 64 archivos, con ESLint, Prettier y TypeScript sin avisos, y las 31 mutaciones hacen fallar alguna prueba.
+
+Comprobado en la tablet ese mismo día, con el mismo arreglo de la prueba anterior y un APK nuevo del paso (SHA-256 `04d1de93…ee43`):
+
+| Paso | Resultado |
+| --- | --- |
+| Base en claro, y cambio a la cifrada con el APK del paso | Quedan la base cifrada, su llave y la marca `cifrada` |
+| Encima, el APK sin cifrado; un alta hecha sin API | Crea una base en claro nueva junto a la cifrada, con el alta en su cola |
+| Encima, el APK del paso, con la API disponible | Base bloqueada con el aviso de las dos copias. Los seis archivos, la llave y la marca siguen ahí y no sale ningún envío |
+| Encima, el APK sin cifrado | El alta sube una sola vez y la API la acepta |
+| Encima, el APK del paso | Con la cola vacía, retira la base en claro y entrega la cifrada, que muestra el alta |
+
+La marca de prueba quedó inactiva. No se probó en la tablet el caso de la cola que no se puede contar; solo tiene su prueba automática.
 
 Si se requiere convertir una base sin red, `sqlcipher_export` queda como alternativa por evaluar con datos ficticios. Antes de considerarla para PowerSync, hay que comprobar que conserva las operaciones pendientes, las llaves de idempotencia y el comportamiento al reconectar. Comparar el número de filas no basta.
 
@@ -876,7 +957,7 @@ Con la opción A, las bases que quedan de otras cuentas además van cifradas. Si
 - **Unidades de medida sin conexión:** corregido en companion-app el 2026-12-21 (arriba). En la tablet se comprobaron la apertura en frío sin red y los dos casos de reconexión, con el formulario abierto y estando en Inicio (arriba). Commits `9bb1783` (companion-app) y `b106674` (companion-api, este ADR), publicados el 2026-12-21. Los demás catálogos fijos de la API siguen sin copia en el dispositivo.
 - Instalar y probar la compilación normal de la app (con el complemento de Google y su paquete) con SQLCipher activo. Hoy solo se comprobó que compila sin él.
 - Lo mismo en el navegador si se elige la opción A.
-- El paso de la base actual a la cifrada (arriba), con sus pruebas, cuando se active el cifrado. No está implementado ni autorizado y no se migró ninguna base. La espera del punto de control por la vía pública ya se probó en aislamiento el 2026-12-21, también interrumpida, y la app completa en ese modo con marcas (arriba). Faltan la decisión sobre el modo de peticiones, que es alfa, y la actualización del servicio de `dev`.
+- El paso de la base actual a la cifrada (arriba). Está implementado en companion-app desde el 2026-12-21, apagado tras `EXPO_PUBLIC_LOCAL_DB_TRANSITION`, sin commit ni publicación, y probado con pruebas automáticas y en la tablet contra el servicio aislado (arriba). No está autorizado y no se migró ninguna base. Faltan: la revisión de las decisiones que tomó la implementación y de sus límites, la decisión sobre el modo de peticiones, que es alfa, y la actualización del servicio de `dev`.
 - **Edición de un registro recién dado de alta:** si se edita antes de que baje su primera versión, con conexión o sin ella, la edición sale con `version: null`, la API la rechaza con `datos_invalidos` y el cambio se pierde con un aviso pasajero (2026-12-21, arriba). Reproducido en la app completa con marcas. Corregido en companion-app el 2026-12-21 (arriba): la edición sale encadenada al alta que la API aceptó, con la versión 1. Una inactivación que se quedaría sin versión comprobada ya no se manda: se avisa para repetirla. Probado con una regresión de diecisiete casos y, en la tablet, con marcas, una categoría y un producto con dos presentaciones. La versión inicial, de la que ahora depende la app, la fijan dos pruebas nuevas de companion-api. Commits locales `b4eaf46` y `0e6b43a` (companion-app) y `3e5b854` (companion-api), sin publicar. La que la versión publicada ya hubiera preparado sin versión se descarta con el mismo aviso.
 
 ## Consecuencias
