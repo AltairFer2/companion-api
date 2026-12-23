@@ -130,6 +130,7 @@ Estados: ⬜ Pendiente · 🟡 En curso · ✅ Completada · ⛔ Bloqueada
 - Firebase solo para identidad. La autorización vive aquí, nunca en custom claims.
 - Sin facturación electrónica, CFDI ni PAC. Los impuestos se manejan en el catálogo para calcular el total del ticket.
 - Sin scripts ni infraestructura de despliegue.
+- **Experiencia según el giro y la complejidad del negocio** (principio del propietario del 2026-12-22, [UX-01](https://github.com/AltairFer2/companion-app/blob/main/docs/requisitos/ux-01-experiencia-por-giro.md)). La API aporta giros, sugerencias y propiedades del negocio con los mecanismos que ya tiene. El giro orienta: no limita lo que se puede registrar, no cambia reglas monetarias ni permisos, y cambiarlo no altera datos.
 
 Estructura objetivo:
 
@@ -161,6 +162,17 @@ companion-api/
 ```
 
 Módulos de código: `iam`, `org`, `subscriptions`, `catalog`, `inventory`, `purchasing`, `sales`, `cash`, `customers`, `quotes_orders`, `employees`, `commissions`, `finance`, `messaging`, `audit`, `sync`. Los esquemas de la base no siguen a los módulos; `docs/erd.md` indica qué módulo administra cada tabla y en qué fase se crea.
+
+## Requisitos confirmados por incorporar
+
+Confirmados por el propietario el 2026-12-22 y **sin implementar**. Cada uno tiene una sola especificación, con sus criterios de aceptación, sus dependencias, lo que el modelo actual no cubre y sus decisiones pendientes. Una dependencia condiciona solo la parte que la necesita, no toda la fase.
+
+| Requisito | Fase en la API | Depende de |
+|-----------|----------------|------------|
+| [DEV-01](docs/requisitos/dev-01-devoluciones-y-cambios.md) Devoluciones y cambios desde el móvil | 12.3 | 10.1, 10.2, 11, 12.1 y 12.2. El comprobante por WhatsApp, además, de la Fase 9 |
+| [SUE-01](docs/requisitos/sue-01-sueldos.md) Control operativo de sueldos | 15.7 | 12.1, 12.2, 15.1, 15.2 y 15.3 |
+| [GAS-01](docs/requisitos/gas-01-gastos-personales-y-negocio.md) Gastos personales y del negocio | 15.3, con reportes en la 17.8 | 12.1 y 12.2, y definir antes permisos, titularidad y sincronización |
+| [UX-01](https://github.com/AltairFer2/companion-app/blob/main/docs/requisitos/ux-01-experiencia-por-giro.md) Experiencia según el giro | 10, 11, 12, 15 y 17, sin fase propia | Lo disponible en cada fase |
 
 ## Entornos
 
@@ -336,7 +348,7 @@ A partir de aquí, cada módulo agrega sus tablas a las reglas de sincronizació
 - [ ] **9.2 Gateway.** Interfaz `WhatsAppGateway` con el método `send_ticket`, elegida por configuración, y `LoggingGateway` funcionando para desarrollo y pruebas.
 - [ ] **9.3 Evento y tarea.** Una tarea de Celery consume `venta.completada`, lee la venta y el cliente por los servicios de sus módulos, renderiza la plantilla y llama al gateway.
 - [ ] **9.4 Plantilla y vista previa.** Variables `{{folio}}`, `{{total}}`, `{{cliente}}`, `{{sucursal}}`, `{{fecha}}`, `{{items}}` y un enlace al ticket, con un endpoint de vista previa.
-- [ ] **9.5 Idempotencia y reintentos.** Un envío por venta y versión de plantilla. Reintentos con espera creciente y un tope.
+- [ ] **9.5 Idempotencia y reintentos.** Un envío por venta y versión de plantilla. Reintentos con espera creciente y un tope. *(El comprobante de [DEV-01](docs/requisitos/dev-01-devoluciones-y-cambios.md) necesitará ampliar esta regla; se diseña en la 12.3.)*
 - [ ] **9.6 Consentimiento y consumo.** Solo se envía si el cliente tiene teléfono y aceptó recibir tickets. Cada envío se registra para medir el uso y poder limitarlo por plan.
 - [ ] **9.7 Permisos.** `mensajeria.cuenta_whatsapp.configurar`, `mensajeria.plantilla.editar`, `mensajeria.ticket.enviar` y `mensajeria.envio.ver`.
 - [ ] **9.8 Plan de cambios al proyecto de WhatsApp.** Leer su código y proponer al propietario, antes de tocarlo, qué se le agrega para que la API pueda pedirle envíos, para que la cuenta se vincule desde la app y para que pueda enviar desde **dos cuentas personales, cada una en un navegador distinto** (pedido del propietario del 2026-12-13, a detallar con él). Hoy solo se usa por línea de comandos, con una sola cuenta.
@@ -351,8 +363,8 @@ A partir de aquí, cada módulo agrega sus tablas a las reglas de sincronizació
 
 **Objetivo:** todo lo que le falta al catálogo para igualar a un punto de venta de mostrador.
 
-- [ ] **10.1 Códigos de barras.** Varios por variante, incluido el de la caja con sus piezas. Búsqueda por código.
-- [ ] **10.2 Atributos y variantes.** Atributos (color, talla), sus valores y las variantes que resultan.
+- [ ] **10.1 Códigos de barras.** Varios por variante, incluido el de la caja con sus piezas. Búsqueda por código. *([DEV-01](docs/requisitos/dev-01-devoluciones-y-cambios.md) la usa para reconocer la variante.)*
+- [ ] **10.2 Atributos y variantes.** Atributos (color, talla), sus valores y las variantes que resultan. *(Sugerencias por giro: [UX-01](https://github.com/AltairFer2/companion-app/blob/main/docs/requisitos/ux-01-experiencia-por-giro.md).)*
 - [ ] **10.3 Recetas y paquetes.** Insumos de un producto.
 - [ ] **10.4 Listas de precios.** Por sucursal y por cantidad mínima, con vigencia. La venta toma el precio que corresponde.
 - [x] **10.5 Carga masiva.** Importar productos desde un archivo, con validación fila por fila. Hecho el 2026-12-18 con `POST /products/import/` y `POST /customers/import/` (`.xlsx` o `.csv`, columnas reconocidas por su título como las exportan Aronium, Eleventa y SICAR, vista previa sin guardar y actualización sin duplicar). **Sin comprobar** con un archivo real exportado de esos sistemas.
@@ -385,7 +397,7 @@ A partir de aquí, cada módulo agrega sus tablas a las reglas de sincronizació
 
 - [ ] **12.1 Cajas y turnos.** Apertura con fondo, corte con importe contado y diferencia. Toda venta pertenece a un turno.
 - [ ] **12.2 Movimientos de caja.** Entradas y salidas de efectivo que no son venta.
-- [ ] **12.3 Devoluciones.** Totales o parciales, con su reembolso y su regreso al inventario.
+- [ ] **12.3 Devoluciones.** Totales o parciales, con su reembolso y su regreso al inventario. Con cambio de producto y comprobante según [DEV-01](docs/requisitos/dev-01-devoluciones-y-cambios.md). Un artículo dañado no regresa por sí solo a la existencia vendible. Se marca al cumplir sus criterios; los casos con política pendiente no se habilitan.
 - [ ] **12.4 Descuentos y promociones.** Por porcentaje o monto, a todo, a una categoría o a un producto, con vigencia.
 - [ ] **12.5 Puntos de lealtad.** Se ganan al comprar y se canjean al pagar.
 - [ ] **12.6 Sincronización, permisos y pruebas.**
@@ -424,11 +436,12 @@ A partir de aquí, cada módulo agrega sus tablas a las reglas de sincronizació
 **Objetivo:** la administración del negocio: quién trabaja, cuánto se le debe, qué se gasta y qué se debe.
 
 - [ ] **15.1 Empleados y puestos.** Tengan o no acceso a la app.
-- [ ] **15.2 Comisiones.** Reglas, comisión generada por cada partida vendida y pago por periodo.
-- [ ] **15.3 Gastos.** Con su categoría; si sale de la caja, genera el movimiento de caja.
+- [ ] **15.2 Comisiones.** Reglas, comisión generada por cada partida vendida y pago por periodo. *([SUE-01](docs/requisitos/sue-01-sueldos.md) las suma al sueldo sin pagarlas dos veces.)*
+- [ ] **15.3 Gastos.** Con su categoría; si sale de la caja, genera el movimiento de caja. Separa lo personal de lo del negocio según [GAS-01](docs/requisitos/gas-01-gastos-personales-y-negocio.md): el ámbito del gasto es independiente de dónde salió el dinero.
 - [ ] **15.4 Cuentas por cobrar.** El fiado: una venta a crédito abre la cuenta y los abonos la van pagando. Respeta el límite de crédito del cliente.
 - [ ] **15.5 Cuentas por pagar.** La deuda con un proveedor y sus pagos.
 - [ ] **15.6 Sincronización, permisos y pruebas.**
+- [ ] **15.7 Sueldos.** Sueldo por periodo, anticipos, comisiones, ajustes, pagos y saldo por empleado, según [SUE-01](docs/requisitos/sue-01-sueldos.md). Sin nómina fiscal, retenciones, IMSS ni timbrado. *(Va al final para no renumerar. Se trabaja después de la 15.3 y antes de cerrar la 15.6.)*
 
 **Criterio de cierre:** una prueba vende a crédito, registra dos abonos y deja la cuenta pagada; otra genera y paga una comisión.
 
@@ -459,6 +472,7 @@ A partir de aquí, cada módulo agrega sus tablas a las reglas de sincronizació
 - [ ] **17.5 Exportación** a archivo.
 - [ ] **17.6 Rendimiento.** Medir cada reporte con datos de volumen. Si una tabla ya pasó del millón de registros, proponer al propietario su índice; antes no se crea ninguno.
 - [ ] **17.7 Permisos y pruebas.**
+- [ ] **17.8 Gastos y sueldos.** Gastos personales y del negocio por separado, sin que los personales alteren el resultado operativo ([GAS-01](docs/requisitos/gas-01-gastos-personales-y-negocio.md)); saldos y pagos a empleados ([SUE-01](docs/requisitos/sue-01-sueldos.md)). *(Va al final para no renumerar. Se trabaja antes de cerrar la 17.7.)*
 
 **Criterio de cierre:** cada reporte tiene una prueba que compara su resultado contra datos sembrados conocidos.
 
@@ -511,6 +525,9 @@ El código y la base de Mitsu Asistente no se tocan en esta fase. Su mejora (hoy
 | 13 | Ningún dato sensible está en claro en la base, y después de rotar la llave todos se siguen leyendo | 4 | ⬜ |
 | 14 | La base y la API trabajan en UTC-6 | 3 | ⬜ |
 | 15 | Los dieciséis módulos están implementados, con pruebas de permisos y de aislamiento entre negocios | 5 a 16 | ⬜ |
+| 16 | Una prueba cambia un producto de $300 por uno de $400, cobra $100 y, al repetir la petición, no duplica devolución, caja ni inventario ([DEV-01](docs/requisitos/dev-01-devoluciones-y-cambios.md)) | 12 | ⬜ |
+| 17 | Una prueba demuestra que un anticipo o una comisión ya pagada no se aplica dos veces y que el saldo del empleado cuadra ([SUE-01](docs/requisitos/sue-01-sueldos.md)) | 15 | ⬜ |
+| 18 | Una prueba demuestra que un gasto personal pagado de la caja no altera el resultado del negocio y que un empleado sin permiso no lo recibe por ninguna vía ([GAS-01](docs/requisitos/gas-01-gastos-personales-y-negocio.md)) | 15 y 17 | ⬜ |
 
 ## Preguntas abiertas
 
@@ -520,6 +537,7 @@ El código y la base de Mitsu Asistente no se tocan en esta fase. Su mejora (hoy
 4. **Base de `test` en la nube (subfase 3.10).** Todavía no existe. Cuando exista hay que definir dónde vive, cómo se le aplican las migraciones y dónde corre su PowerSync.
 5. **Docker en el equipo de desarrollo (subfase 3.4).** Docker Desktop no arranca: Windows tiene apagada la característica "Plataforma de máquina virtual". Activarla necesita permisos de administrador y reiniciar. Ya no bloquea PowerSync: por decisión del propietario del 2026-12-18 corre compilado desde su código, sin Docker.
 6. **Proteger `main` (subfase 2.7).** Es un cambio en la configuración del repositorio en GitHub: lo decide el propietario.
+7. **Políticas de los requisitos del 2026-12-22.** Siguen sin decidir y están en la sección «Decisiones pendientes del propietario» de [DEV-01](docs/requisitos/dev-01-devoluciones-y-cambios.md), [SUE-01](docs/requisitos/sue-01-sueldos.md), [GAS-01](docs/requisitos/gas-01-gastos-personales-y-negocio.md) y [UX-01](https://github.com/AltairFer2/companion-app/blob/main/docs/requisitos/ux-01-experiencia-por-giro.md). Condicionan solo la parte que las necesita.
 
 Resueltas el 2026-12-13: los puntos P1 a P9 de la base; ventas y clientes sí se desarrollan; el alcance es el sistema completo; solo Android por ahora; Firebase de `test` es el proyecto de companero-rol y `dev` usa el emulador; repositorios públicos y sin licencia.
 
@@ -566,3 +584,4 @@ Una línea por sesión de trabajo: fecha, fase y qué cambió.
 - 2026-12-22 · Fase 2 y Fase 5 de la app · Publicación de `main` en `50d2b91f084b06c5274f59518ce4609a1d8b4ffd` (antes en `e412a06`), por hash exacto y sin forzar: `3e5b854` (dos pruebas que fijan la versión inicial 1 de un registro nuevo; la API no cambió) y tres commits de documentación del ADR 0005 (`083c978`, `2987a57` y `50d2b91`). El CI pasó en GitHub con «Lint», «Tipos», «Pruebas» y «Contrato OpenAPI al día» (<https://github.com/AltairFer2/companion-api/actions/runs/51102671677>), y con esa corrida se marcó la subfase 2.6; la Fase 2 sigue en curso porque falta proteger `main` (2.7). Después se publicó companion-app en `8c37d9e`, con su CI en verde (<https://github.com/AltairFer2/companion-app/actions/runs/51103374365>). En esta sesión solo cambió documentación: sin código, migraciones ni servicios. El [ADR 0005](docs/adr/0005-cifrado-de-la-base-local.md) sigue propuesto: la transición a la base cifrada se probó con bases ficticias aisladas, contra una copia aislada de PowerSync `v1.32.2`; no se migraron bases de la instalación principal y el servicio habitual sigue en 1.23.0.
 - 2026-12-22 · Fase 5 de la app · Publicación de `main` en `20e199ab83efd243885c515eb1a9efc7971ff590` (antes en `50d2b91`), por hash exacto y sin forzar: un commit de documentación, con este README y el [ADR 0005](docs/adr/0005-cifrado-de-la-base-local.md), que registra el ensayo en la tablet de cerrar sesión durante el paso a la base cifrada y las correcciones del ciclo de liberación de bases de companion-app. El CI pasó en GitHub con «Lint», «Tipos», «Pruebas» y «Contrato OpenAPI al día» (<https://github.com/AltairFer2/companion-api/actions/runs/51144201814>). Después se publicó companion-app en `5b9621f`, que incluye la corrección `e484a47`, con su CI en verde (<https://github.com/AltairFer2/companion-app/actions/runs/51145077569>). En este repositorio solo cambió documentación: sin código, migraciones ni servicios. Esas correcciones están comprobadas solo con pruebas automáticas. El ADR 0005 sigue propuesto: sus decisiones abiertas y lo que falta para autorizar la transición no cambiaron, y el servicio habitual de PowerSync sigue en 1.23.0.
 - 2026-12-22 · Fase 5 de la app · Cierre documental de la subfase 5.7 y de la Fase 5 de companion-app, autorizado por el propietario. En este repositorio cambian el [ADR 0005](docs/adr/0005-cifrado-de-la-base-local.md) y [docs/sincronizacion-en-dispositivos.md](docs/sincronizacion-en-dispositivos.md), que ya no da por pendiente la subfase 5.6 de la app y cita el estado nuevo del ADR. El estado del ADR pasa de «propuesto» a «aceptado en parte» y separa tres cosas: la evaluación de Android, aceptada; las decisiones operativas, que siguen como propuestas una por una; y la activación en la instalación principal, sin autorizar. No se aprobó el ADR completo ni, en bloque, las siete decisiones que tomó la implementación. El ADR agrega la lista [«Pendientes que condicionan habilitaciones futuras»](docs/adr/0005-cifrado-de-la-base-local.md#pendientes-que-condicionan-habilitaciones-futuras): recuperación de bases y llaves, cierre de sesión con operaciones pendientes y cierre forzado, dependencia alfa y versión del servicio, pruebas pendientes en dispositivo y decisión de cifrado web, cada uno con la habilitación que condiciona. La Fase 7 de este repositorio, de la que depende la Fase 6 de la app, ya estaba completada. Solo documentación: sin código, migraciones ni servicios. El servicio habitual de PowerSync sigue en 1.23.0 y no se autorizó ningún descarte de datos.
+- 2026-12-23 · Fases 9 a 17 · Incorporación al roadmap de cuatro requisitos confirmados por el propietario: [DEV-01](docs/requisitos/dev-01-devoluciones-y-cambios.md) (12.3), [SUE-01](docs/requisitos/sue-01-sueldos.md) (15.7), [GAS-01](docs/requisitos/gas-01-gastos-personales-y-negocio.md) (15.3 y 17.8) y [UX-01](https://github.com/AltairFer2/companion-app/blob/main/docs/requisitos/ux-01-experiencia-por-giro.md) (transversal, con su especificación en companion-app). Cada especificación anota lo que `docs/erd.md` no cubre hoy; el modelo no se cambió. Solo documentación: sin código, contrato, migraciones ni servicios. El propietario confirmó las numeraciones 15.7 y 17.8. Las políticas pendientes siguen sin decidir. No se corrieron pruebas funcionales.
