@@ -87,12 +87,17 @@ class PaymentMethodService(BaseService[PaymentMethod]):
 
 
 @transaction.atomic
-def ensure_default_payment_methods() -> None:
-    """Da de alta las formas de pago iniciales si el negocio no tiene ninguna."""
+def ensure_default_payment_methods() -> int:
+    """Da de alta las formas de pago iniciales si el negocio no tiene ninguna.
+
+    Las inactivas también cuentan: lo que el negocio inactivó no se repone ni
+    se reactiva. Se puede repetir. Devuelve cuántas agregó.
+    """
     if PaymentMethod.all_objects.exists():
-        return
+        return 0
     for name, payment_type_id in DEFAULT_PAYMENT_METHODS:
         PaymentMethod.objects.create(name=name, payment_type_id=payment_type_id)
+    return len(DEFAULT_PAYMENT_METHODS)
 
 
 # --- Venta ----------------------------------------------------------------------

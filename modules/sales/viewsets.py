@@ -33,7 +33,8 @@ class PaymentMethodViewSet(ResourceViewSet[PaymentMethod]):
     search_fields = ("name",)
 
     def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
-        # Un negocio nuevo recibe sus formas de pago iniciales la primera vez que las consulta.
+        # Un negocio ya nace con sus formas de pago. Esto cubre al que se registró antes
+        # de eso y todavía no pasó por `prepare_payment_methods`.
         services.ensure_default_payment_methods()
         return super().list(request, *args, **kwargs)
 

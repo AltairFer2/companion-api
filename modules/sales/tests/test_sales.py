@@ -1,16 +1,19 @@
 """La venta de mostrador, de punta a punta."""
 
 import uuid
+from io import StringIO
 from typing import Any
 
 import pytest
+from django.core.management import call_command
 from django.db import connection
 
 from common import testing
-from common.constants import EVENT_PENDING
+from common.constants import EVENT_PENDING, STATUS_ACTIVE
 from common.events import EVENT_TYPE_IDS, SALE_COMPLETED
 from common.permissions import ROLE_ADMIN, ROLE_CASHIER, ROLE_VIEWER, ROLE_WAREHOUSE
 from common.testing import Actor, acting_as
+from modules.sales import services
 
 pytestmark = pytest.mark.django_db
 
@@ -463,6 +466,85 @@ def test_every_business_starts_with_its_payment_methods(owner: Actor, other_owne
     added = owner.post("/payment-methods/", {"name": "Vales", "payment_type_id": 4})
     assert added.status_code == 201
     assert other_owner.get("/payment-methods/").data["count"] == 4
+
+
+DEFAULT_METHOD_NAMES = ["Efectivo", "Tarjeta", "Transferencia", "Crédito"]
+
+
+def _stored_methods(tenant_id: uuid.UUID) -> list[tuple[str, int]]:
+    """Nombre y estatus de las formas de pago del negocio en la base, sin pasar por la API."""
+    with acting_as(tenant_id), connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT nombre, id_estatus_fk FROM ope.ope_metodo_pago "
+            "ORDER BY id_tipo_metodo_pago_fk, nombre"
+        )
+        return list(cursor.fetchall())
+
+
+@pytest.fixture
+def earlier_business(db: None, monkeypatch: pytest.MonkeyPatch) -> Actor:
+    """Un negocio registrado antes de que nacieran con sus formas de pago: no tiene ninguna."""
+    with monkeypatch.context() as before:
+        before.setattr(services, "ensure_default_payment_methods", lambda: 0)
+        return testing.register_business("Abarrotes de antes")
+
+
+def test_a_business_is_born_with_its_payment_methods(owner: Actor, other_owner: Actor) -> None:
+    # Sin consultar `/payment-methods/`: quien vende sin conexión nunca lo abrió.
+    born_with = [(name, STATUS_ACTIVE) for name in DEFAULT_METHOD_NAMES]
+
+    assert _stored_methods(owner.tenant_id) == born_with
+    assert _stored_methods(other_owner.tenant_id) == born_with
+    own = {method["id"] for method in owner.get("/payment-methods/").data["results"]}
+    foreign = {method["id"] for method in other_owner.get("/payment-methods/").data["results"]}
+    assert len(own) == len(foreign) == 4
+    assert own.isdisjoint(foreign)
+
+
+def test_businesses_registered_before_get_their_payment_methods(
+    owner: Actor, earlier_business: Actor
+) -> None:
+    assert _stored_methods(earlier_business.tenant_id) == []
+    first, second = StringIO(), StringIO()
+
+    call_command("prepare_payment_methods", stdout=first)
+    call_command("prepare_payment_methods", stdout=second)
+
+    born_with = [(name, STATUS_ACTIVE) for name in DEFAULT_METHOD_NAMES]
+    assert _stored_methods(earlier_business.tenant_id) == born_with
+    # El que ya las tenía no recibe otras.
+    assert _stored_methods(owner.tenant_id) == born_with
+    assert "4 formas de pago nuevas" in first.getvalue()
+    assert "0 formas de pago nuevas" in second.getvalue()
+
+
+def test_a_business_registered_before_still_gets_them_when_listing(
+    earlier_business: Actor,
+) -> None:
+    listed = earlier_business.get("/payment-methods/").data["results"]
+
+    assert [method["name"] for method in listed] == DEFAULT_METHOD_NAMES
+    assert earlier_business.get("/payment-methods/").data["count"] == 4
+
+
+@pytest.mark.parametrize("inactivated", [["Tarjeta"], DEFAULT_METHOD_NAMES])
+def test_inactivated_payment_methods_are_never_brought_back(
+    owner: Actor, inactivated: list[str]
+) -> None:
+    for method in owner.get("/payment-methods/").data["results"]:
+        if method["name"] in inactivated:
+            assert owner.delete(f"/payment-methods/{method['id']}/").status_code == 204
+    as_the_owner_left_them = _stored_methods(owner.tenant_id)
+
+    call_command("prepare_payment_methods", stdout=StringIO())
+    listed = owner.get("/payment-methods/").data["results"]
+
+    # Ni filas nuevas ni filas reactivadas: tampoco si el negocio las inactivó todas.
+    assert _stored_methods(owner.tenant_id) == as_the_owner_left_them
+    assert len(as_the_owner_left_them) == 4
+    assert [method["name"] for method in listed] == [
+        name for name in DEFAULT_METHOD_NAMES if name not in inactivated
+    ]
 
 
 # --- Venta a crédito ----------------------------------------------------------------
