@@ -43,16 +43,20 @@ from modules.iam.serializers import (
 PUBLIC_ACTIONS = ("exchange", "refresh", "pin", "logout")
 
 
-def _session_response(grant: services.SessionGrant, *, via_cookie: bool) -> Response:
+def _session_response(
+    request: Request, grant: services.SessionGrant, *, via_cookie: bool
+) -> Response:
     """La sesión recién abierta o renovada.
 
     Para la app del navegador el token de renovación va en una cookie que el
-    código de la página no puede leer, y en el cuerpo viaja vacío.
+    código de la página no puede leer, y en el cuerpo viaja vacío. La cookie
+    del dispositivo de ese negocio, si el navegador la presentó, se conserva.
     """
     if not via_cookie:
         return Response(SessionGrantSerializer(grant).data)
     response = Response(SessionGrantSerializer(replace(grant, refresh_token="")).data)
     cookies.set_refresh_token(response, grant.refresh_token)
+    cookies.renew_device_credential(request, response, grant.summary["business"]["id"])
     return response
 
 
@@ -88,8 +92,9 @@ class AuthViewSet(viewsets.ViewSet):
             registration=services.BusinessRegistration(**business) if business else None,
             device_id=data.get("device_id"),
             device_credential=data["device_credential"],
+            browser_devices=cookies.device_credentials(request),
         )
-        return _session_response(grant, via_cookie=via_cookie)
+        return _session_response(request, grant, via_cookie=via_cookie)
 
     @extend_schema(request=RefreshSerializer, responses=SessionGrantSerializer)
     @action(detail=False, methods=["post"])
@@ -102,17 +107,19 @@ class AuthViewSet(viewsets.ViewSet):
         refresh_token = serializer.validated_data["refresh_token"]
         if not refresh_token:
             raise serializers.ValidationError({"refresh_token": ["Este campo es requerido."]})
-        return _session_response(services.refresh(refresh_token), via_cookie=False)
+        return _session_response(request, services.refresh(refresh_token), via_cookie=False)
 
     def _refresh_from_cookie(self, request: Request) -> Response:
         try:
-            grant = services.refresh(cookies.read_refresh_token(request))
+            grant = services.refresh(
+                cookies.read_refresh_token(request), cookies.device_credentials(request)
+            )
         except AuthenticationFailed as failure:
             # Se responde sin lanzar el error para poder retirar la cookie que ya no sirve.
             response = _unauthorized(failure)
             cookies.clear_refresh_token(response)
             return response
-        return _session_response(grant, via_cookie=True)
+        return _session_response(request, grant, via_cookie=True)
 
     @extend_schema(request=PinLoginSerializer, responses=SessionGrantSerializer)
     @action(detail=False, methods=["post"])
@@ -125,7 +132,7 @@ class AuthViewSet(viewsets.ViewSet):
         if grant is None:
             # Se responde sin lanzar un error para que el intento fallido quede guardado.
             return _unauthorized(AuthenticationFailed("PIN incorrecto o bloqueado."))
-        return _session_response(grant, via_cookie=via_cookie)
+        return _session_response(request, grant, via_cookie=via_cookie)
 
     @extend_schema(methods=["get"], request=None, responses=SessionSummarySerializer)
     @extend_schema(methods=["patch"], request=ProfileSerializer, responses=SessionSummarySerializer)
@@ -152,7 +159,7 @@ class AuthViewSet(viewsets.ViewSet):
             serializer.validated_data["device_id"],
             serializer.validated_data["device_credential"],
         )
-        return _session_response(grant, via_cookie=via_cookie)
+        return _session_response(request, grant, via_cookie=via_cookie)
 
     @extend_schema(request=SwitchBusinessSerializer, responses=SessionGrantSerializer)
     @action(detail=False, methods=["post"])
@@ -165,13 +172,17 @@ class AuthViewSet(viewsets.ViewSet):
             principal_of(request),
             tenant_id=serializer.validated_data.get("tenant_id"),
             registration=services.BusinessRegistration(**business) if business else None,
+            browser_devices=cookies.device_credentials(request),
         )
-        return _session_response(grant, via_cookie=cookies.uses_cookie(request))
+        return _session_response(request, grant, via_cookie=cookies.uses_cookie(request))
 
     @extend_schema(request=None, responses={204: None})
     @action(detail=False, methods=["post"])
     def logout(self, request: Request) -> Response:
-        """Cierra la sesión del token de acceso o, en el navegador, la de la cookie."""
+        """Cierra la sesión del token de acceso o, en el navegador, la de la cookie.
+
+        La cookie del dispositivo se queda: el navegador sigue enrolado para quien entre después.
+        """
         via_cookie = cookies.uses_cookie(request)
         if isinstance(request.user, Principal):
             services.logout(request.user)
@@ -236,6 +247,17 @@ class DeviceViewSet(ResourceViewSet[Device]):
     filterset_fields = ("branch_id",)
     search_fields = ("name", "series")
     ordering_fields = ("name",)
+
+    def create(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        """Enrola un dispositivo. Si lo pide la app del navegador, ese navegador es
+        el dispositivo: su credencial queda en una cookie y en el cuerpo viaja vacía."""
+        via_cookie = cookies.uses_cookie(request)
+        response = super().create(request, *args, **kwargs)
+        credential = response.data.get("credential")
+        if via_cookie and credential:
+            cookies.set_device_credential(response, principal_of(request).tenant_id, credential)
+            response.data["credential"] = ""
+        return response
 
 
 class PinViewSet(viewsets.ViewSet):

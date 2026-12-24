@@ -421,6 +421,26 @@ def _verify_device(device_id: uuid.UUID, credential: str) -> Device:
     return device
 
 
+# La credencial de dispositivo que el navegador guarda de cada negocio, por el id del negocio.
+BrowserDevices = Mapping[str, str]
+
+
+def _browser_device(tenant_id: uuid.UUID, browser_devices: BrowserDevices | None) -> Device | None:
+    """El dispositivo activo del negocio de la transacción que el navegador dice ser.
+
+    El navegador presenta su credencial solo, sin que nadie la escriba: si ya no
+    sirve (el dispositivo se revocó o no es de este negocio) no es un intento
+    fallido de entrar, y la sesión queda sin dispositivo.
+    """
+    credential = (browser_devices or {}).get(str(tenant_id))
+    if not credential:
+        return None
+    device: Device | None = Device.objects.filter(
+        credential__credential_hash=tokens.hash_secret(credential)
+    ).first()
+    return device
+
+
 class DeviceService(BaseService[Device]):
     model = Device
 
@@ -639,14 +659,23 @@ def exchange(
     registration: BusinessRegistration | None = None,
     device_id: uuid.UUID | None = None,
     device_credential: str = "",
+    browser_devices: BrowserDevices | None = None,
 ) -> SessionGrant:
-    """Cambia una identidad verificada de Firebase por una sesión de Mitsu."""
+    """Cambia una identidad verificada de Firebase por una sesión de Mitsu.
+
+    El dispositivo que se indica con su credencial tiene que ser válido. Sin él,
+    la sesión se liga al dispositivo que el navegador tenga enrolado en el negocio.
+    """
     user = _find_or_create_user(identity)
     tenancy.activate(replace(tenancy.current(), user_id=user.id))
     _accept_pending_invitations(user, identity.email)
     membership = _choose_membership(user, tenant_id, registration)
     _enter_tenant(user.id, membership.tenant_id)
-    device = _verify_device(device_id, device_credential) if device_id else None
+    device = (
+        _verify_device(device_id, device_credential)
+        if device_id
+        else _browser_device(membership.tenant_id, browser_devices)
+    )
     if device is not None:
         _enter_tenant(user.id, membership.tenant_id, device.id)
     return _open_session(membership, device, AUTH_METHOD_GOOGLE)
@@ -658,12 +687,14 @@ def switch_business(
     *,
     tenant_id: uuid.UUID | None = None,
     registration: BusinessRegistration | None = None,
+    browser_devices: BrowserDevices | None = None,
 ) -> SessionGrant:
     """Pasa la sesión a otro negocio de la persona, o al que registra en ese momento.
 
     Cada sesión pertenece a un solo negocio: la actual se cierra y se abre otra,
     sin volver a pedir la cuenta de Google. El dispositivo enrolado pertenece al
-    negocio anterior, así que no pasa al nuevo.
+    negocio anterior, así que no pasa al nuevo: la sesión se liga al que el
+    navegador tenga enrolado en el negocio al que entra, si tiene uno.
     """
     session: Session = Session.objects.get(pk=principal.session_id)
     session.set_active(False)
@@ -675,12 +706,19 @@ def switch_business(
         # La persona sí está identificada: lo que le falta es acceso a ese negocio.
         raise PermissionDenied(failure.detail) from failure
     _enter_tenant(user.id, membership.tenant_id)
-    return _open_session(membership, None, session.auth_method_id)
+    device = _browser_device(membership.tenant_id, browser_devices)
+    if device is not None:
+        _enter_tenant(user.id, membership.tenant_id, device.id)
+    return _open_session(membership, device, session.auth_method_id)
 
 
 @transaction.atomic
-def refresh(refresh_token: str) -> SessionGrant:
-    """Renueva la sesión. El token de renovación anterior deja de servir."""
+def refresh(refresh_token: str, browser_devices: BrowserDevices | None = None) -> SessionGrant:
+    """Renueva la sesión. El token de renovación anterior deja de servir.
+
+    Una sesión sin dispositivo se liga al que el navegador tenga enrolado en su
+    negocio: pudo enrolarse después de abrirla.
+    """
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT id_sesion, id_negocio, id_usuario FROM sis.sesion_por_token(%s)",
@@ -692,6 +730,10 @@ def refresh(refresh_token: str) -> SessionGrant:
     session_id, tenant_id, user_id = row
     _enter_tenant(user_id, tenant_id)
     session = Session.objects.select_for_update().get(pk=session_id)
+    device = None if session.device_id else _browser_device(tenant_id, browser_devices)
+    if device is not None:
+        session.device = device
+        session.save(update_fields=["device"])
     principal = load_principal(
         tokens.AccessClaims(user_id, tenant_id, session.id, session.device_id)
     )

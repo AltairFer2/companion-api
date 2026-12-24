@@ -67,3 +67,24 @@ La respuesta lleva `X-Content-Type-Options: nosniff`, el tipo de contenido tomad
 
 - En producción las imágenes deben servirse desde un almacenamiento de objetos o un servidor web, no desde Django. No se construye todavía: el proyecto no tiene infraestructura de despliegue.
 - No hay cuota de espacio por negocio. Hoy solo existe el límite de subidas por minuto (`COMPANION_LIMITE_ARCHIVOS`).
+
+## Ampliación (2026-12-23): el navegador como dispositivo enrolado
+
+Para vender, la sesión tiene que estar ligada a un dispositivo enrolado, y la credencial de ese dispositivo es otro secreto que el navegador tendría que guardar. Sigue la misma regla que el token de renovación.
+
+| Secreto | Android | Navegador |
+|---------|---------|-----------|
+| Credencial del dispositivo (no vence: se revoca) | Almacén seguro del sistema (Keystore) | Cookie `HttpOnly`, una por negocio |
+
+1. `POST /devices/` con el encabezado `X-Session-Transport: cookie` quiere decir «este navegador es el dispositivo»: la credencial queda en la cookie `companion_device_<id del negocio>` y viaja **vacía en el cuerpo**. Sin el encabezado se entrega en el cuerpo, una sola vez, como antes.
+2. La cookie tiene los mismos atributos que `companion_refresh`: `HttpOnly`, `SameSite=Strict`, `Secure` (salvo en `dev`) y ruta `/api/v1/auth/`. Dura 400 días, el tope que navegadores como Chrome ponen a cualquier cookie, y la API la vuelve a poner cada vez que la sesión de ese negocio se abre o se renueva: no se pierde mientras el navegador se use.
+3. `/auth/exchange/`, `/auth/refresh/` y `/auth/switch/` la leen con las mismas condiciones que la otra (el encabezado y un origen permitido) y ligan la sesión al dispositivo del negocio al que se entra. `/auth/refresh/` solo liga una sesión que no tenía dispositivo: sirve para el navegador que se enroló con la sesión ya abierta.
+4. Hay una cookie por negocio. Quien trabaja en varios desde el mismo navegador conserva el dispositivo de cada uno al cambiar de negocio; con una sola, enrolarlo en uno le quitaría el otro.
+5. `/auth/logout/` no la retira: el navegador sigue enrolado para quien entre después.
+6. Si la credencial ya no sirve —el dispositivo se revocó, es de otro negocio o el valor no es una credencial— la sesión abre igual, sin dispositivo: el resumen trae `device` nulo y vender responde `dispositivo_requerido`. La cookie no se retira, porque reactivar el dispositivo la vuelve útil. En cambio, un dispositivo indicado en el cuerpo con una credencial que no es la suya sigue respondiendo `401`: así trabaja Android.
+
+Límites:
+
+- La API no ofrece cómo retirar esta cookie. Un navegador deja de ser dispositivo cuando se revoca el dispositivo.
+- Borrar los datos del navegador pierde la credencial, que no se puede volver a leer: hay que enrolarlo de nuevo.
+- `/auth/device/` y `/auth/pin/` siguen recibiendo la credencial en el cuerpo. La entrada con PIN desde el navegador se resolverá cuando se construya.

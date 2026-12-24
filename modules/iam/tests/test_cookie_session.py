@@ -59,7 +59,7 @@ def test_the_browser_receives_the_refresh_token_only_as_a_cookie(owner: Actor) -
 
 
 def test_the_cookie_is_secure_outside_dev(owner: Actor, settings: Any) -> None:
-    settings.REFRESH_COOKIE_SECURE = True
+    settings.AUTH_COOKIES_SECURE = True
 
     response = _exchange(APIClient(), owner.email, COOKIE_SESSION_HEADERS)
 

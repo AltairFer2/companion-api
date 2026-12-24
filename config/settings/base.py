@@ -138,11 +138,16 @@ SYNC_MAX_OPERATIONS = env.read_int("COMPANION_OPERACIONES_POR_SUBIDA", 100)
 
 # --- Sesión de la app en el navegador ----------------------------------------
 
-# En el navegador el token de renovación viaja en una cookie que el código de
-# la página no puede leer. Solo en `dev` se acepta sin HTTPS. La app y la API
-# deben compartir dominio: la cookie no sale hacia otro sitio.
+# En el navegador el token de renovación y la credencial del dispositivo viajan
+# en cookies que el código de la página no puede leer. Solo en `dev` se aceptan
+# sin HTTPS. La app y la API deben compartir dominio: no salen hacia otro sitio.
 REFRESH_COOKIE_NAME = "companion_refresh"
-REFRESH_COOKIE_SECURE = COMPANION_ENV != "dev"
+# Una por negocio: el nombre termina con el id del negocio.
+DEVICE_COOKIE_PREFIX = "companion_device_"
+# Navegadores como Chrome no conservan una cookie más de 400 días. Se vuelve a
+# poner cada vez que la sesión se abre o se renueva: dura mientras se use.
+DEVICE_COOKIE_DAYS = 400
+AUTH_COOKIES_SECURE = COMPANION_ENV != "dev"
 
 # --- Imágenes que suben los negocios -----------------------------------------
 

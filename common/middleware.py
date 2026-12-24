@@ -19,8 +19,9 @@ class CorsMiddleware:
     """Permite llamar a la API solo desde los orígenes configurados.
 
     La app web corre en otro origen que la API. Cada petición se autentica con
-    el encabezado Authorization; la única cookie es la del token de renovación,
-    que el navegador solo envía a las rutas de sesión de un origen permitido.
+    el encabezado Authorization; las únicas cookies son la del token de
+    renovación y las del dispositivo enrolado, que el navegador solo envía a
+    las rutas de sesión de un origen permitido.
     """
 
     def __init__(self, get_response: GetResponse) -> None:
