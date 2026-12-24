@@ -805,6 +805,8 @@ def attach_device(principal: Principal, device_id: uuid.UUID, credential: str) -
     refresh_token = tokens.new_secret()
     session.refresh_token_hash = tokens.hash_secret(refresh_token)
     session.save(update_fields=["device", "refresh_token_hash"])
+    device.last_seen_at = timezone.now()
+    device.save(update_fields=["last_seen_at"])
     membership = _membership(principal.user_id, principal.tenant_id)
     if membership is None:  # pragma: no cover - la petición ya venía autenticada
         raise AuthenticationFailed("Tu acceso a este negocio fue revocado.")

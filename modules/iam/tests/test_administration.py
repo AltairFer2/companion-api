@@ -270,6 +270,22 @@ def test_a_session_can_be_attached_to_an_enrolled_device(owner: Actor) -> None:
     assert owner.get("/auth/me/").status_code == 401
 
 
+def test_attaching_a_session_marks_when_the_device_was_last_seen(owner: Actor) -> None:
+    device = _enroll(owner)
+    credentials = {"device_id": device["id"], "device_credential": device["credential"]}
+    assert owner.get(f"/devices/{device['id']}/").data["last_seen_at"] is None
+
+    # Una credencial equivocada no cuenta como conexión del dispositivo.
+    owner.post("/auth/device/", {**credentials, "device_credential": "equivocada"})
+    assert owner.get(f"/devices/{device['id']}/").data["last_seen_at"] is None
+
+    attached = owner.post("/auth/device/", credentials)
+
+    assert attached.status_code == 200
+    owner.use(attached.data)
+    assert owner.get(f"/devices/{device['id']}/").data["last_seen_at"] is not None
+
+
 def test_a_cashier_enters_with_a_pin_and_gets_locked_after_five_failures(owner: Actor) -> None:
     device = _enroll(owner)
     cashier = testing.invite(owner, "cajera@example.com", ROLE_CASHIER)
