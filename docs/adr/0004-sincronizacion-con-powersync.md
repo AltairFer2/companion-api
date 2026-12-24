@@ -63,6 +63,10 @@ Cada fila baja con una columna `id` de texto: su llave primaria. Los créditos n
 - Los cambios quedan en la bitácora con el origen `sincronizacion`.
 - Hasta `COMPANION_OPERACIONES_POR_SUBIDA` cambios por petición (100).
 - La respuesta trae, por cambio, `accepted` o `rejected`. Un rechazo trae `error` con la forma de error de la API (`code`, `message`, `fields`).
+- **Venta cobrada sin conexión (2026-12-24).** Es la única diferencia entre subir un cambio y mandarlo a la API normal. La venta puede traer en cada partida `unit_price`, el precio que el dispositivo cobró, y en la venta `expected_total`, el total que cobró.
+  - `unit_price` solo se respeta aquí, con el permiso `ventas.venta.crear`. En `POST /sales/` se ignora y el precio sale siempre del catálogo. Una partida que no lo trae toma el del catálogo. El costo y los impuestos salen siempre del servidor.
+  - Si el total que calcula el servidor no es `expected_total`, la venta se rechaza con `total_distinto` y `error.data` trae los dos totales (`total` y `expected_total`). Pasa, por ejemplo, si cambió un impuesto. Nunca se registra en silencio con otro total. Vale igual en `POST /sales/`.
+  - Sin migración: los dos campos son opcionales y no se guardan aparte.
 
 ### Conflictos
 

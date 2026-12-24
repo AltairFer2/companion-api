@@ -1,6 +1,6 @@
 # ADR 0005: Cifrado de la base local de los dispositivos
 
-**Estado:** aceptado en parte (2026-12-22). Propuesto el 2026-12-18; Android revisado el 2026-12-20. El 2026-12-22 el propietario autorizó el cierre documental de la subfase 5.7 de la app, que pedía evaluar el cifrado local y documentarlo. Ese cierre separa tres cosas (abajo, «Cierre documental de la subfase 5.7»): la evaluación de Android queda aceptada; las decisiones operativas siguen como propuestas, cada una por separado, y entre ellas la opción A para web, que espera la decisión del propietario; y la activación en la instalación principal no está autorizada. El cifrado no está activado: la base local de la app hoy se guarda sin cifrar. En Android se comprobó, con apps de prueba aisladas en el HONOR, que una base cifrada con SQLCipher reabre sin conexión con su llave de SecureStore y que no se lee sin ella; y, con una compilación de la app completa contra `dev`, que la descarga inicial, la edición sin conexión, el reinicio y la subida de la cola funcionan sobre la base cifrada (abajo). El cifrado ya está en el código de la app, apagado: solo se activa en `dev`, con una variable, en una compilación de prueba que traiga SQLCipher y para bases nuevas. La instalación principal sigue sin cifrar. Lo que sí está hecho y comprobado es el trato de la base anterior y su cola. El paso de una base en claro a una cifrada también está en el código de la app desde el 2026-12-21, apagado tras otra variable y probado solo en aislamiento (abajo). Va en el commit `4cd8b17` de companion-app, y este ADR lo registra en el commit `2987a57`; los dos quedaron publicados el 2026-12-22, con el CI en verde (abajo). La transición se probó con bases ficticias aisladas; no se migraron bases de la instalación principal. Se validó contra una copia aislada de PowerSync `v1.32.2`; el servicio habitual de `dev` sigue en 1.23.0. No queda autorizado.
+**Estado:** aceptado en parte (2026-12-22). Propuesto el 2026-12-18; Android revisado el 2026-12-20. El 2026-12-22 el propietario autorizó el cierre documental de la subfase 5.7 de la app, que pedía evaluar el cifrado local y documentarlo. Ese cierre separa tres cosas (abajo, «Cierre documental de la subfase 5.7»): la evaluación de Android queda aceptada; las decisiones operativas siguen como propuestas, cada una por separado, y entre ellas la opción A para web, que espera la decisión del propietario; y la activación en la instalación principal no está autorizada. El cifrado no está activado: la base local de la app hoy se guarda sin cifrar. En Android se comprobó, con apps de prueba aisladas en el HONOR, que una base cifrada con SQLCipher reabre sin conexión con su llave de SecureStore y que no se lee sin ella; y, con una compilación de la app completa contra `dev`, que la descarga inicial, la edición sin conexión, el reinicio y la subida de la cola funcionan sobre la base cifrada (abajo). El cifrado ya está en el código de la app, apagado: solo se activa en `dev`, con una variable, en una compilación de prueba que traiga SQLCipher y para bases nuevas. La instalación principal sigue sin cifrar. Lo que sí está hecho y comprobado es el trato de la base anterior y su cola. El paso de una base en claro a una cifrada también está en el código de la app desde el 2026-12-21, apagado tras otra variable y probado solo en aislamiento (abajo). Va en el commit `4cd8b17` de companion-app, y este ADR lo registra en el commit `2987a57`; los dos quedaron publicados el 2026-12-22, con el CI en verde (abajo). La transición se probó con bases ficticias aisladas; no se migraron bases de la instalación principal. Se validó contra una copia aislada de PowerSync `v1.32.2`; el servicio habitual de `dev` sigue en 1.23.0. No queda autorizado. El 2026-12-24 el propietario decidió qué pasa con la base en claro que tiene pendientes al cerrar o perder la sesión (abajo, «Decisión sobre la base en claro con pendientes»): se conserva, sin descarte. Está decidido y falta implementarlo en la app; no activa el cifrado.
 
 ## Contexto
 
@@ -1032,6 +1032,8 @@ Si se requiere convertir una base sin red, `sqlcipher_export` queda como alterna
 
 Las tres primeras son propuestas. Ninguna está hecha y cada una espera la decisión del propietario. La cuarta, el cierre forzado de la sesión, es una decisión aparte y todavía no tiene propuesta.
 
+*Actualización del 2026-12-24:* el propietario decidió la 3 y la 4. La 3 no se aprobó como está escrita aquí: con pendientes, la base en claro se conserva y no hay camino de descarte. El detalle está en «Decisión sobre la base en claro con pendientes». La 1 y la 2 siguen como propuestas.
+
 **1. Qué ofrecer cuando falta la llave de una base cifrada.** Hoy la app conserva el archivo y muestra el estado, pero esa persona no puede trabajar en ese negocio en ese teléfono. Propuesta:
 
 - La pantalla del estado ofrece «Descartar los datos de este teléfono y descargarlos de nuevo». Nunca ocurre solo.
@@ -1147,6 +1149,52 @@ Ningún descarte de datos queda autorizado: los que aparecen en las propuestas 1
 - La instalación principal sigue sin cifrar, y no se migraron bases de la instalación principal.
 - Activar requiere los pasos de la propuesta 2, cada uno con su autorización, y lo de «Lo que falta para autorizar la transición».
 
+## Decisión sobre la base en claro con pendientes (2026-12-24)
+
+El 2026-12-24 el propietario aprobó, junto con el diseño de la subfase 6.6 de companion-app (ventas sin conexión), qué pasa con una base en claro que tiene pendientes cuando la sesión termina o cambia. Resuelve la propuesta 3 y la decisión 4 de «Android: decisiones abiertas» y el punto 2 de «Pendientes que condicionan habilitaciones futuras». Vale para Android y para el navegador.
+
+**Está decidido, no hecho.** Lo implementa la subfase 6.6 de companion-app. Mientras eso no ocurra, la app se sigue comportando como describe «La base anterior y su cola»: al cerrar sesión borra los datos y la cola.
+
+Aquí «pendiente» es una transacción que sigue en la cola o una venta que la API rechazó y nadie ha atendido.
+
+**1. Cierre de sesión voluntario.**
+
+- Sin pendientes, sale como hoy y vacía la base.
+- Con pendientes, la app dice cuántos son y ofrece tres caminos: «Sincronizar y salir», «Salir y dejar pendientes en este dispositivo» y «Cancelar».
+- No hay camino de descarte.
+- Si la persona deja los pendientes, la base se cierra y se conserva con su cola. Suben cuando esa misma cuenta vuelve a entrar a ese negocio en ese equipo.
+- Cambiar de usuario es un cierre de sesión y sigue esta regla. La cola de cada persona solo sube con su propia sesión.
+
+**2. Cierre forzado de la sesión.** Es cuando la sesión termina sin que la persona la cierre: vence, la API rechaza la renovación o la cuenta deja de pertenecer al negocio. No hay a quién preguntar, así que aplica la misma regla sin diálogo:
+
+- Con pendientes, la base se cierra y se conserva. Sin pendientes, se vacía como hoy.
+- La pantalla de acceso avisa cuántos cambios quedaron en el equipo y que subirán cuando esa cuenta vuelva a entrar.
+
+**3. Cambio de negocio.** La base anterior ya se cierra con su cola y sube al volver; eso no cambia. Se agrega un aviso cuando hay pendientes: «Sincronizar antes», «Cambiar de todos modos» o «Cancelar».
+
+**4. Constancia de las ventas rechazadas.** Hoy un cambio que la API rechaza sale de la cola con un aviso pasajero. Para una venta ya cobrada eso no basta:
+
+- Antes de dar la transacción por atendida, la venta completa se guarda en una tabla que solo existe en el dispositivo, con el motivo que dio la API.
+- La app muestra un aviso que no se va solo y una lista de ventas por atender, con la hora, el total cobrado, los pagos y el motivo.
+- «Reintentar» vuelve a poner en la cola la misma venta, con el mismo identificador y una llave nueva.
+- «Dar por atendida» pide el permiso `ventas.venta.cancelar` y una confirmación. Marca el registro; no lo borra.
+- La lista no edita ventas. El rechazo de otros cambios (una marca o un producto, por ejemplo) sigue como hoy.
+
+**5. Límite aceptado: una persona revocada con pendientes.** Si la persona deja de pertenecer al negocio, sus pendientes se quedan en el archivo de ese equipo y no hay forma de subirlos, porque la cola solo sube con la sesión de su dueño. No se borran, pero recuperarlos no está diseñado.
+
+**Qué cambia frente a la propuesta 3:**
+
+- No se aprueba «La base en claro nunca se conserva al salir». Con pendientes se conserva, que es la regla que ya tenía la base cifrada.
+- No se aprueba el camino «Confirmar el descarte». Ningún descarte de datos queda autorizado.
+- El diálogo de rechazos al salir se sustituye por la constancia del punto 4: una venta rechazada cuenta como pendiente.
+
+**Costo aceptado.** Una base en claro con pendientes se queda sin cifrar en el equipo después de cerrar sesión, hasta que su dueño vuelva y suba la cola. Guarda el catálogo, los nombres de los clientes y las ventas de sus sucursales; no guarda teléfonos ni correos. Hoy ya ocurre lo mismo al cerrar el navegador sin salir y al cambiar de negocio.
+
+**Lo que esta decisión no toca:**
+
+- El cifrado sigue apagado. No se activa ni se autoriza el paso a la base cifrada.
+- Siguen abiertas las propuestas 1 y 2, la salida de un archivo bloqueado, la opción A o B para la web y el caso de dos pestañas del navegador sobre la misma base.
+
 ## Pendientes que condicionan habilitaciones futuras
 
 Es la lista que enlaza el tablero de companion-app. Agrupa por tema lo que sigue abierto después del cierre documental; el detalle de cada punto está en «Pendiente», abajo, y en las secciones que se citan. Cerrar la 5.7 y la Fase 5 de la app no resuelve ninguno. No hace falta resolverlos todos para empezar la Fase 6 de la app: cada uno condiciona solo lo que se indica.
@@ -1164,7 +1212,8 @@ Es la lista que enlaza el tablero de companion-app. Agrupa por tema lo que sigue
 **2. Cierre de sesión con operaciones pendientes y cierre forzado.**
 
 - Hoy, con la base en claro: al cerrar sesión, o cuando la sesión termina con la app abierta, se borran los datos y la cola. Lo que no se subió se pierde sin aviso. Un cambio que la API rechaza o que entra en conflicto sale de la cola con un aviso pasajero.
-- Qué falta: decidir la propuesta 3 y el cierre forzado de la sesión (decisión 4, sin propuesta).
+- Decidido el 2026-12-24 («Decisión sobre la base en claro con pendientes»): con pendientes, la base en claro se conserva al cerrar sesión y en el cierre forzado, sin descarte; las ventas rechazadas dejan constancia en el dispositivo.
+- Qué falta: implementarlo y probarlo en companion-app, dentro de la subfase 6.6. Hasta entonces vale lo que dice «Hoy».
 - Condiciona: habilitar la venta sin conexión, la subfase 6.6 de la app. De esta lista, es el punto que afecta directamente a que una venta hecha sin conexión se conserve, y aplica con la configuración actual.
 - No impide desarrollar la Fase 6. Es una condición antes de habilitar ese flujo.
 
@@ -1192,7 +1241,7 @@ Es la lista que enlaza el tablero de companion-app. Agrupa por tema lo que sigue
 ## Pendiente
 
 - Decisión del propietario sobre la web (A o B).
-- Las decisiones de Android en «Propuesta». Tres tienen propuesta: qué ofrecer cuando falta la llave, cuándo activar el cifrado en la instalación principal y qué hacer con la base en claro que tiene cambios sin subir al cerrar sesión (incluido el diálogo ante un rechazo que deja la cola vacía). La cuarta, el cierre forzado de la sesión, todavía no tiene propuesta.
+- Las decisiones de Android en «Propuesta». Dos siguen como propuestas: qué ofrecer cuando falta la llave y cuándo activar el cifrado en la instalación principal. Las otras dos, qué hacer con la base en claro que tiene cambios sin subir al cerrar sesión y el cierre forzado de la sesión, quedaron decididas el 2026-12-24 («Decisión sobre la base en claro con pendientes»). Falta implementarlas y probarlas en companion-app, en la subfase 6.6.
 - **Conflictos en las presentaciones:** la falla del 2026-12-20 y el aviso falso con dos guardados seguidos desde un solo dispositivo quedaron corregidos ese mismo día, en companion-api y en la app, y comprobados en el HONOR con `cifrada2`. Commits `753e8dd` (companion-api) y `1893685` (companion-app), publicados el 2026-12-21. La instalación principal todavía no tiene el cambio.
 - **Inactivación vencida:** corregida en companion-api el 2026-12-21 (commit `7983ae4`, publicado ese día) y probada solo con pruebas automáticas en el orden edición → inactivación (arriba). Falta una prueba con dos transacciones simultáneas y verla en un dispositivo. La app no cambió su código; su `schema.ts` generado ya trae la descripción nueva del contrato (commit `1893685`, publicado).
 - Con la base cifrada ya se probaron en Android: altas, inactivaciones, otras tablas (marcas y categorías), varias transacciones en cola, una operación que la API rechaza y un conflicto de versión en el precio de una presentación. Falta un conflicto en un campo del propio producto desde otro dispositivo.

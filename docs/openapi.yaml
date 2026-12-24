@@ -6359,7 +6359,10 @@ components:
         Al vender solo se envían la variante, la cantidad y el descuento.
 
         El precio, la descripción y los impuestos los pone el servidor con lo que
-        dice el catálogo: nunca se confía en un precio enviado por el cliente.
+        dice el catálogo: nunca se confía en un precio enviado por el cliente. La
+        excepción es `unit_price` en una venta cobrada sin conexión, que llega por
+        `/sync/upload/`: ahí es el precio que el dispositivo ya cobró. En
+        `POST /sales/` se ignora.
       properties:
         id:
           type: string
@@ -6379,7 +6382,8 @@ components:
           type: string
           format: decimal
           pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
-          readOnly: true
+          description: Precio unitario de la partida. Solo se toma del cliente en
+            una venta cobrada sin conexión que llega por `/sync/upload/`.
         discount:
           type: string
           format: decimal
@@ -6406,7 +6410,6 @@ components:
       - tax
       - taxes
       - total
-      - unit_price
       - variant_id
     SaleLineRequest:
       type: object
@@ -6414,7 +6417,10 @@ components:
         Al vender solo se envían la variante, la cantidad y el descuento.
 
         El precio, la descripción y los impuestos los pone el servidor con lo que
-        dice el catálogo: nunca se confía en un precio enviado por el cliente.
+        dice el catálogo: nunca se confía en un precio enviado por el cliente. La
+        excepción es `unit_price` en una venta cobrada sin conexión, que llega por
+        `/sync/upload/`: ahí es el precio que el dispositivo ya cobró. En
+        `POST /sales/` se ignora.
       properties:
         variant_id:
           type: string
@@ -6423,6 +6429,12 @@ components:
           type: string
           format: decimal
           pattern: ^-?\d{0,11}(?:\.\d{0,3})?$
+        unit_price:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          description: Precio unitario de la partida. Solo se toma del cliente en
+            una venta cobrada sin conexión que llega por `/sync/upload/`.
         discount:
           type: string
           format: decimal
@@ -6528,6 +6540,13 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SalePaymentRequest'
+        expected_total:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          writeOnly: true
+          description: Total que ya se cobró. Si el servidor calcula otro, la venta
+            no se registra y responde `total_distinto` con los dos totales.
         credit_terms:
           allOf:
           - $ref: '#/components/schemas/SaleCreditTermsRequest'

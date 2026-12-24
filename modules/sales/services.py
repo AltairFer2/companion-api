@@ -6,7 +6,7 @@ transacción, con la foto de precios del catálogo. No se edita: se cancela.
 
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -16,6 +16,7 @@ from django.db.models import Count, Max, Sum
 from django.utils import timezone
 
 from common import events, tenancy
+from common.constants import ORIGIN_SYNC
 from common.errors import DomainError
 from common.services import BaseService
 from modules.catalog import services as catalog
@@ -71,6 +72,11 @@ class InvalidSaleError(DomainError):
 class InsufficientPaymentError(DomainError):
     default_code = "pago_insuficiente"
     default_detail = "Los pagos no cubren el total de la venta."
+
+
+class TotalMismatchError(DomainError):
+    default_code = "total_distinto"
+    default_detail = "El total de la venta ya no es el que se cobró. Revísala antes de registrarla."
 
 
 class SaleAlreadyCancelledError(DomainError):
@@ -143,14 +149,22 @@ def _line_discount(line: Mapping[str, Any], gross: Decimal, customer_discount: D
 def _priced_lines(
     lines: list[dict[str, Any]], customer_discount: Decimal = totals.ZERO
 ) -> list[tuple[dict[str, Any], catalog.SellableVariant, totals.LineTotals]]:
-    """Cada partida con la foto de su variante y sus importes calculados."""
+    """Cada partida con la foto de su variante y sus importes calculados.
+
+    El precio es el del catálogo. Solo una venta que llega por sincronización
+    conserva el que trae la partida: el dispositivo ya la cobró sin conexión.
+    El costo y los impuestos salen siempre de aquí.
+    """
     if not lines:
         raise InvalidSaleError("Una venta necesita al menos una partida.")
     variants = catalog.sellable_variants(line["variant_id"] for line in lines)
     prices_include_tax = org.property_bool(PRICES_INCLUDE_TAX)
+    keeps_device_price = tenancy.current().origin == ORIGIN_SYNC
     priced = []
     for line in lines:
         variant = variants[line["variant_id"]]
+        if keeps_device_price and line.get("unit_price") is not None:
+            variant = replace(variant, price=line["unit_price"])
         quantity: Decimal = line["quantity"]
         if not variant.allows_decimals and quantity != quantity.to_integral_value():
             raise InvalidSaleError(f"{variant.description} se vende por pieza: sin decimales.")
@@ -170,6 +184,12 @@ def _priced_lines(
             ) from error
         priced.append((line, variant, amounts))
     return priced
+
+
+def _ensure_expected_total(expected: Decimal | None, total: Decimal) -> None:
+    """Si quien vende ya cobró un total y aquí resulta otro, la venta no se registra."""
+    if expected is not None and expected != total:
+        raise TotalMismatchError(data={"total": str(total), "expected_total": str(expected)})
 
 
 def _payment_types(payments: list[dict[str, Any]]) -> dict[uuid.UUID, int]:
@@ -231,6 +251,8 @@ class SaleService(BaseService[Sale]):
 
         priced = _priced_lines(list(data["lines"]), customer_discount)
         sale_totals = totals.sale_totals([amounts for _, _, amounts in priced])
+        # Antes que los pagos: si el total cambió, ese es el motivo que hay que decir.
+        _ensure_expected_total(data.get("expected_total"), sale_totals.total)
         paid, change = _validated_payments(list(data["payments"]), sale_totals.total)
         on_credit = _credit_amount(list(data["payments"]))
         if on_credit > totals.ZERO and customer_id is None:

@@ -724,3 +724,406 @@ def test_the_customer_summary_splits_cash_and_credit(seller: Actor) -> None:
 def test_the_customer_summary_needs_an_existing_customer(seller: Actor) -> None:
     assert seller.get("/sales/customer-summary/").status_code == 400
     assert seller.get("/sales/customer-summary/", customer_id=str(uuid.uuid4())).status_code == 404
+
+
+# --- Venta cobrada sin conexión -----------------------------------------------------
+
+# La app la guarda en el dispositivo y la sube por `/sync/upload/`. Lleva lo que el
+# dispositivo cobró: el precio de cada partida y el total.
+
+
+def _sale_operation(payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "key": str(uuid.uuid4()),
+        "table": "ope_venta",
+        "action": "create",
+        "id": str(uuid.uuid7()),
+        "payload": payload,
+    }
+
+
+def _upload(actor: Actor, operation: dict[str, Any]) -> dict[str, Any]:
+    response = actor.post("/sync/upload/", {"operations": [operation]})
+    assert response.status_code == 200, response.data
+    (result,) = response.data["results"]
+    return dict(result)
+
+
+def _stored_sales(tenant_id: uuid.UUID) -> tuple[int, int]:
+    """Cuántas ventas y cuántos eventos pendientes tiene el negocio en la base."""
+    with acting_as(tenant_id), connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT (SELECT count(*) FROM ope.ope_venta),"
+            " (SELECT count(*) FROM sis.sis_evento_pendiente)"
+        )
+        sales, events = cursor.fetchone()
+    return sales, events
+
+
+def test_a_sale_charged_offline_is_recorded_whole_with_its_folio(seller: Actor) -> None:
+    notebook = _variant(seller, "CUA", "116.00")
+    book = _variant(seller, "LIB", "50.00", taxed=False)
+    cash, card = _method(seller), _method(seller, "Tarjeta")
+    operation = _sale_operation(
+        {
+            "occurred_at": "2026-12-20T10:15:00-06:00",
+            "expected_total": "282.00",
+            "lines": [
+                {"variant_id": notebook, "quantity": "2", "unit_price": "116.00"},
+                {"variant_id": book, "quantity": "1", "unit_price": "50.00"},
+            ],
+            "payments": [
+                {"payment_method": card, "amount": "200.00", "reference": "AUT-9"},
+                {"payment_method": cash, "amount": "100.00"},
+            ],
+        }
+    )
+
+    result = _upload(seller, operation)
+
+    assert result["status"] == "accepted", result
+    sale = seller.get(f"/sales/{operation['id']}/").data
+    assert sale["folio"] == "A-000001"
+    assert sale["state_id"] == STATE_COMPLETED
+    assert (sale["seller_id"], sale["branch_id"]) == (str(seller.user_id), str(seller.branch_id))
+    assert sale["occurred_at"] == "2026-12-20T10:15:00-06:00"
+    assert (sale["subtotal"], sale["tax_total"], sale["total"]) == ("250.00", "32.00", "282.00")
+    assert (sale["paid_total"], sale["change"]) == ("300.00", "18.00")
+    assert [(line["unit_price"], line["total"]) for line in sale["lines"]] == [
+        ("116.00", "232.00"),
+        ("50.00", "50.00"),
+    ]
+    assert [
+        (payment["payment_method_name"], payment["amount"]) for payment in sale["payments"]
+    ] == [
+        ("Tarjeta", "200.00"),
+        ("Efectivo", "100.00"),
+    ]
+    with acting_as(seller.tenant_id), connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT id_tipo_evento_fk, id_estado_evento_fk, id_registro_origen::text"
+            " FROM sis.sis_evento_pendiente"
+        )
+        assert cursor.fetchall() == [
+            (EVENT_TYPE_IDS[SALE_COMPLETED], EVENT_PENDING, operation["id"])
+        ]
+
+
+def test_resending_a_sale_charged_offline_does_not_duplicate_it(seller: Actor) -> None:
+    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    operation = _sale_operation(
+        {
+            "expected_total": "10.00",
+            "lines": [{"variant_id": variant, "quantity": "1", "unit_price": "10.00"}],
+            "payments": [{"payment_method": _method(seller), "amount": "10.00"}],
+        }
+    )
+
+    first = _upload(seller, operation)
+    again = _upload(seller, operation)
+    # La misma venta con otra llave tampoco entra dos veces: su identificador ya existe.
+    other_key = _upload(seller, {**operation, "key": str(uuid.uuid4())})
+
+    assert first["status"] == again["status"] == "accepted"
+    assert (other_key["status"], other_key["error"]["code"]) == ("rejected", "datos_invalidos")
+    assert list(other_key["error"]["fields"]) == ["id"]
+    assert _stored_sales(seller.tenant_id) == (1, 1)
+    assert seller.get(f"/sales/{operation['id']}/").data["folio"] == "A-000001"
+
+
+def test_a_sale_charged_offline_needs_a_device(owner: Actor) -> None:
+    variant = _variant(owner, "CUA", "10.00", taxed=False)
+    operation = _sale_operation(
+        {
+            "lines": [{"variant_id": variant, "quantity": "1", "unit_price": "10.00"}],
+            "payments": [{"payment_method": _method(owner), "amount": "10.00"}],
+        }
+    )
+
+    result = _upload(owner, operation)
+
+    assert (result["status"], result["error"]["code"]) == ("rejected", "dispositivo_requerido")
+    assert _stored_sales(owner.tenant_id) == (0, 0)
+
+
+def test_a_sale_charged_offline_needs_the_permission_to_sell(seller: Actor) -> None:
+    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    method = _method(seller)
+    viewer = testing.invite(seller, "consulta-venta@example.com", ROLE_VIEWER)
+    _attach_device(viewer, seller, "V")
+
+    result = _upload(
+        viewer,
+        _sale_operation(
+            {
+                "lines": [{"variant_id": variant, "quantity": "1", "unit_price": "1.00"}],
+                "payments": [{"payment_method": method, "amount": "1.00"}],
+            }
+        ),
+    )
+
+    assert (result["status"], result["error"]["code"]) == ("rejected", "permission_denied")
+    assert _stored_sales(seller.tenant_id) == (0, 0)
+
+
+def test_a_cashier_cannot_upload_a_sale_of_another_branch(seller: Actor) -> None:
+    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    north = seller.post("/branches/", {"name": "Norte", "code": "NTE", "time_zone_id": 1}).data
+    roles = seller.get("/roles/").data["results"]
+    cashier_role = next(role["id"] for role in roles if role["name"] == ROLE_CASHIER)
+    seller.post(
+        "/invitations/",
+        {"email": "norte-venta@example.com", "role": cashier_role, "branch_id": north["id"]},
+    )
+    cashier = testing.login("norte-venta@example.com")
+    _attach_device(cashier, seller, "C")
+
+    result = _upload(
+        cashier,
+        _sale_operation(
+            {
+                "lines": [{"variant_id": variant, "quantity": "1"}],
+                "payments": [{"payment_method": _method(cashier), "amount": "10.00"}],
+            }
+        ),
+    )
+
+    assert (result["status"], result["error"]["code"]) == ("rejected", "sucursal_no_permitida")
+    assert _stored_sales(seller.tenant_id) == (0, 0)
+
+
+def test_a_sale_charged_offline_never_reaches_another_business(
+    seller: Actor, other_owner: Actor
+) -> None:
+    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    customer = seller.post("/customers/", {"name": "Cliente ajeno"}).data
+    accepted = _sale_operation(
+        {
+            "lines": [{"variant_id": variant, "quantity": "1", "unit_price": "10.00"}],
+            "payments": [{"payment_method": _method(seller), "amount": "10.00"}],
+        }
+    )
+    assert _upload(seller, accepted)["status"] == "accepted"
+    _attach_device(other_owner, other_owner)
+    own_variant = _variant(other_owner, "PROPIO", "10.00", taxed=False)
+    own_line = {"variant_id": own_variant, "quantity": "1", "unit_price": "10.00"}
+    own_payment = {"payment_method": _method(other_owner), "amount": "10.00"}
+
+    foreign_variant = _upload(
+        other_owner,
+        _sale_operation(
+            {"lines": [{**own_line, "variant_id": variant}], "payments": [own_payment]}
+        ),
+    )
+    foreign_method = _upload(
+        other_owner,
+        _sale_operation(
+            {
+                "lines": [own_line],
+                "payments": [{"payment_method": _method(seller), "amount": "10.00"}],
+            }
+        ),
+    )
+    foreign_customer = _upload(
+        other_owner,
+        _sale_operation(
+            {"customer_id": customer["id"], "lines": [own_line], "payments": [own_payment]}
+        ),
+    )
+
+    assert foreign_variant["error"]["code"] == "no_encontrado"
+    assert foreign_method["error"]["code"] == "datos_invalidos"
+    assert foreign_customer["error"]["code"] == "no_encontrado"
+    assert other_owner.get(f"/sales/{accepted['id']}/").status_code == 404
+    assert _stored_sales(other_owner.tenant_id) == (0, 0)
+    assert _stored_sales(seller.tenant_id) == (1, 1)
+
+
+def test_a_sale_charged_offline_keeps_the_price_the_device_charged(seller: Actor) -> None:
+    notebook = _variant(seller, "CUA", "116.00")
+    book = _variant(seller, "LIB", "50.00", taxed=False)
+    # El catálogo cambió después del cobro: uno subió y el otro bajó.
+    seller.patch(f"/variants/{notebook}/", {"price": "232.00"})
+    seller.patch(f"/variants/{book}/", {"price": "40.00"})
+    operation = _sale_operation(
+        {
+            "expected_total": "166.00",
+            "lines": [
+                {"variant_id": notebook, "quantity": "1", "unit_price": "116.00"},
+                {"variant_id": book, "quantity": "1", "unit_price": "50.00"},
+            ],
+            "payments": [{"payment_method": _method(seller, "Tarjeta"), "amount": "166.00"}],
+        }
+    )
+
+    result = _upload(seller, operation)
+
+    assert result["status"] == "accepted", result
+    sale = seller.get(f"/sales/{operation['id']}/").data
+    assert (sale["subtotal"], sale["tax_total"], sale["total"]) == ("150.00", "16.00", "166.00")
+    assert (sale["paid_total"], sale["change"]) == ("166.00", "0.00")
+    assert [(line["unit_price"], line["tax"], line["total"]) for line in sale["lines"]] == [
+        ("116.00", "16.00", "116.00"),
+        ("50.00", "0.00", "50.00"),
+    ]
+
+
+def test_a_line_without_the_device_price_takes_the_one_in_the_catalog(seller: Actor) -> None:
+    notebook = _variant(seller, "CUA", "100.00", taxed=False)
+    book = _variant(seller, "LIB", "50.00", taxed=False)
+    seller.patch(f"/variants/{notebook}/", {"price": "120.00"})
+    seller.patch(f"/variants/{book}/", {"price": "60.00"})
+    operation = _sale_operation(
+        {
+            "lines": [
+                {"variant_id": notebook, "quantity": "1", "unit_price": "100.00"},
+                {"variant_id": book, "quantity": "1"},
+            ],
+            "payments": [{"payment_method": _method(seller), "amount": "160.00"}],
+        }
+    )
+
+    assert _upload(seller, operation)["status"] == "accepted"
+
+    sale = seller.get(f"/sales/{operation['id']}/").data
+    assert [line["unit_price"] for line in sale["lines"]] == ["100.00", "60.00"]
+    assert sale["total"] == "160.00"
+
+
+def test_the_discount_the_device_applied_stands_after_the_customer_changes(
+    seller: Actor,
+) -> None:
+    customer = seller.post(
+        "/customers/", {"name": "Marta VIP", "is_vip": True, "discount_rate": "10"}
+    ).data
+    variant = _variant(seller, "CUA", "100.00", taxed=False)
+    seller.patch(f"/customers/{customer['id']}/", {"discount_rate": "20"})
+    operation = _sale_operation(
+        {
+            "customer_id": customer["id"],
+            "expected_total": "90.00",
+            "lines": [
+                {
+                    "variant_id": variant,
+                    "quantity": "1",
+                    "unit_price": "100.00",
+                    "discount": "10.00",
+                }
+            ],
+            "payments": [{"payment_method": _method(seller), "amount": "90.00"}],
+        }
+    )
+
+    assert _upload(seller, operation)["status"] == "accepted"
+
+    sale = seller.get(f"/sales/{operation['id']}/").data
+    assert (sale["discount_total"], sale["total"]) == ("10.00", "90.00")
+
+
+def test_a_sale_charged_offline_is_rejected_when_its_tax_changed(seller: Actor) -> None:
+    seller.put("/properties/precios_incluyen_impuesto/", {"value": "no"})
+    variant = _variant(seller, "CUA", "100.00")
+    # El dispositivo cobró 116.00 con el IVA de 16 %; la tasa cambió antes de subir.
+    (tax,) = seller.get("/taxes/").data["results"]
+    assert seller.patch(f"/taxes/{tax['id']}/", {"rate": "8"}).status_code == 200
+    operation = _sale_operation(
+        {
+            "expected_total": "116.00",
+            "lines": [{"variant_id": variant, "quantity": "1", "unit_price": "100.00"}],
+            "payments": [{"payment_method": _method(seller), "amount": "200.00"}],
+        }
+    )
+
+    result = _upload(seller, operation)
+    again = _upload(seller, operation)
+
+    assert result["status"] == "rejected"
+    assert result["error"]["code"] == "total_distinto"
+    assert result["error"]["data"] == {"total": "108.00", "expected_total": "116.00"}
+    assert again["error"]["code"] == "total_distinto", "El rechazo se recuerda"
+    assert _stored_sales(seller.tenant_id) == (0, 0)
+
+
+def test_a_sale_is_never_recorded_with_another_total_in_silence(seller: Actor) -> None:
+    variant = _variant(seller, "CUA", "100.00", taxed=False)
+    seller.patch(f"/variants/{variant}/", {"price": "120.00"})
+    # Sin el precio del dispositivo se toma el del catálogo, y el efectivo alcanzaría.
+    operation = _sale_operation(
+        {
+            "expected_total": "100.00",
+            "lines": [{"variant_id": variant, "quantity": "1"}],
+            "payments": [{"payment_method": _method(seller), "amount": "200.00"}],
+        }
+    )
+
+    result = _upload(seller, operation)
+
+    assert (result["status"], result["error"]["code"]) == ("rejected", "total_distinto")
+    assert _stored_sales(seller.tenant_id) == (0, 0)
+
+
+def test_a_total_that_differs_is_reported_before_the_payments(seller: Actor) -> None:
+    variant = _variant(seller, "CUA", "100.00", taxed=False)
+    seller.patch(f"/variants/{variant}/", {"price": "120.00"})
+    operation = _sale_operation(
+        {
+            "expected_total": "100.00",
+            "lines": [{"variant_id": variant, "quantity": "1"}],
+            "payments": [{"payment_method": _method(seller, "Tarjeta"), "amount": "100.00"}],
+        }
+    )
+
+    result = _upload(seller, operation)
+
+    assert result["error"]["code"] == "total_distinto", "No `pago_insuficiente`"
+
+
+def test_a_direct_sale_never_takes_the_price_the_client_sends(seller: Actor) -> None:
+    variant = _variant(seller, "CUA", "100.00", taxed=False)
+    seller.patch(f"/variants/{variant}/", {"price": "120.00"})
+    lines = [{"variant_id": variant, "quantity": "1", "unit_price": "100.00"}]
+    cash = {"payment_method": _method(seller), "amount": "200.00"}
+
+    charged = seller.post("/sales/", {"lines": lines, "payments": [cash]})
+    # Con el total que cobró el cliente, la diferencia sale a la vista y nada se registra.
+    differs = seller.post(
+        "/sales/", {"expected_total": "100.00", "lines": lines, "payments": [cash]}
+    )
+    matches = seller.post(
+        "/sales/", {"expected_total": "120.00", "lines": lines, "payments": [cash]}
+    )
+
+    assert charged.status_code == 201, charged.data
+    assert (charged.data["lines"][0]["unit_price"], charged.data["total"]) == ("120.00", "120.00")
+    assert differs.status_code == 422
+    assert differs.data["code"] == "total_distinto"
+    assert differs.data["data"] == {"total": "120.00", "expected_total": "100.00"}
+    assert matches.status_code == 201, matches.data
+    assert matches.data["total"] == "120.00"
+    assert "expected_total" not in matches.data
+    assert _stored_sales(seller.tenant_id) == (2, 2)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"lines": [{"unit_price": "-0.01"}]},
+        {"lines": [{"unit_price": "10.001"}]},
+        {"expected_total": "-1.00"},
+    ],
+)
+def test_the_amounts_of_the_device_are_validated(seller: Actor, change: dict[str, Any]) -> None:
+    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    payload: dict[str, Any] = {
+        "lines": [{"variant_id": variant, "quantity": "1", "unit_price": "10.00"}],
+        "payments": [{"payment_method": _method(seller), "amount": "10.00"}],
+    }
+    if "lines" in change:
+        payload["lines"] = [{**payload["lines"][0], **change["lines"][0]}]
+    else:
+        payload.update(change)
+
+    result = _upload(seller, _sale_operation(payload))
+
+    assert (result["status"], result["error"]["code"]) == ("rejected", "datos_invalidos")
+    assert _stored_sales(seller.tenant_id) == (0, 0)

@@ -35,11 +35,24 @@ class SaleLineSerializer(serializers.ModelSerializer[SaleLine]):
     """Al vender solo se envían la variante, la cantidad y el descuento.
 
     El precio, la descripción y los impuestos los pone el servidor con lo que
-    dice el catálogo: nunca se confía en un precio enviado por el cliente.
+    dice el catálogo: nunca se confía en un precio enviado por el cliente. La
+    excepción es `unit_price` en una venta cobrada sin conexión, que llega por
+    `/sync/upload/`: ahí es el precio que el dispositivo ya cobró. En
+    `POST /sales/` se ignora.
     """
 
     variant_id = serializers.UUIDField()
     quantity = serializers.DecimalField(max_digits=14, decimal_places=3, min_value=MIN_QUANTITY)
+    unit_price = serializers.DecimalField(
+        max_digits=MONEY_DIGITS,
+        decimal_places=MONEY_DECIMALS,
+        min_value=0,
+        required=False,
+        help_text=(
+            "Precio unitario de la partida. Solo se toma del cliente en una venta "
+            "cobrada sin conexión que llega por `/sync/upload/`."
+        ),
+    )
     discount = serializers.DecimalField(
         max_digits=MONEY_DIGITS, decimal_places=MONEY_DECIMALS, min_value=0, required=False
     )
@@ -58,7 +71,7 @@ class SaleLineSerializer(serializers.ModelSerializer[SaleLine]):
             "total",
             "taxes",
         )
-        read_only_fields = ("id", "description", "unit_price", "tax", "total")
+        read_only_fields = ("id", "description", "tax", "total")
 
 
 class SalePaymentSerializer(serializers.ModelSerializer[SalePayment]):
@@ -96,6 +109,17 @@ class SaleSerializer(BaseSerializer[Sale]):
     payments = SalePaymentSerializer(many=True, allow_empty=False)
     customer_id = serializers.UUIDField(required=False, allow_null=True)
     occurred_at = serializers.DateTimeField(required=False)
+    expected_total = serializers.DecimalField(
+        max_digits=MONEY_DIGITS,
+        decimal_places=MONEY_DECIMALS,
+        min_value=0,
+        required=False,
+        write_only=True,
+        help_text=(
+            "Total que ya se cobró. Si el servidor calcula otro, la venta no se "
+            "registra y responde `total_distinto` con los dos totales."
+        ),
+    )
     credit_terms = SaleCreditTermsSerializer(required=False, write_only=True)
 
     class Meta:
@@ -120,6 +144,7 @@ class SaleSerializer(BaseSerializer[Sale]):
             "cancellation_reason",
             "lines",
             "payments",
+            "expected_total",
             "credit_terms",
         )
         read_only_fields = (
