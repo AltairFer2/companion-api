@@ -20,6 +20,7 @@ streams:
       - SELECT CAST(id_accion_pk AS TEXT) AS id, * FROM "cat"."cat_accion" WHERE id_estatus_fk = 1
       - SELECT CAST(id_categoria_sugerida_pk AS TEXT) AS id, * FROM "cat"."cat_categoria_sugerida" WHERE id_estatus_fk = 1
       - SELECT CAST(id_estado_credito_pk AS TEXT) AS id, * FROM "cat"."cat_estado_credito" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_estado_envio_pk AS TEXT) AS id, * FROM "cat"."cat_estado_envio" WHERE id_estatus_fk = 1
       - SELECT CAST(id_estado_evento_pk AS TEXT) AS id, * FROM "cat"."cat_estado_evento" WHERE id_estatus_fk = 1
       - SELECT CAST(id_estado_rotacion_pk AS TEXT) AS id, * FROM "cat"."cat_estado_rotacion" WHERE id_estatus_fk = 1
       - SELECT CAST(id_estado_venta_pk AS TEXT) AS id, * FROM "cat"."cat_estado_venta" WHERE id_estatus_fk = 1
@@ -30,6 +31,7 @@ streams:
       - SELECT CAST(id_modulo_pk AS TEXT) AS id, * FROM "cat"."cat_modulo" WHERE id_estatus_fk = 1
       - SELECT CAST(id_momento_bitacora_pk AS TEXT) AS id, * FROM "cat"."cat_momento_bitacora" WHERE id_estatus_fk = 1
       - SELECT CAST(id_moneda_pk AS TEXT) AS id, * FROM "cat"."cat_moneda" WHERE id_estatus_fk = 1
+      - SELECT CAST(id_motivo_omision_pk AS TEXT) AS id, * FROM "cat"."cat_motivo_omision" WHERE id_estatus_fk = 1
       - SELECT CAST(id_operacion_bitacora_pk AS TEXT) AS id, * FROM "cat"."cat_operacion_bitacora" WHERE id_estatus_fk = 1
       - SELECT CAST(id_origen_operacion_pk AS TEXT) AS id, * FROM "cat"."cat_origen_operacion" WHERE id_estatus_fk = 1
       - SELECT CAST(id_plataforma_pk AS TEXT) AS id, * FROM "cat"."cat_plataforma" WHERE id_estatus_fk = 1
@@ -65,12 +67,14 @@ streams:
       - SELECT CAST(id_producto_impuesto_pk AS TEXT) AS id, * FROM "ope"."ope_producto_impuesto" WHERE id_negocio_fk = auth.parameter('tenant_id') AND id_estatus_fk = 1
       - SELECT CAST(id_variante_pk AS TEXT) AS id, * FROM "ope"."ope_variante" WHERE id_negocio_fk = auth.parameter('tenant_id') AND id_estatus_fk = 1
 
-  # Las ventas de las sucursales de la persona, con sus partidas y sus pagos.
+  # Las ventas de las sucursales de la persona, con sus partidas, sus pagos y el
+  # estado del envío de su ticket (sin el teléfono ni el texto, que nunca bajan).
   # Bajan todas: Sync Streams reparte por igualdad de parámetros y no admite
   # "desde tal fecha". Acotarlas por día queda pendiente (ver el ADR 0004).
   ventas:
     auto_subscribe: true
     queries:
+      - SELECT CAST(id_envio_ticket_pk AS TEXT) AS id, * FROM "ope"."ope_envio_ticket" WHERE id_negocio_fk = auth.parameter('tenant_id') AND id_sucursal_fk IN auth.parameter('branch_ids') AND id_estatus_fk = 1
       - SELECT CAST(id_venta_pk AS TEXT) AS id, * FROM "ope"."ope_venta" WHERE id_negocio_fk = auth.parameter('tenant_id') AND id_sucursal_fk IN auth.parameter('branch_ids') AND id_estatus_fk = 1
       - SELECT CAST(id_venta_partida_pk AS TEXT) AS id, * FROM "ope"."ope_venta_partida" WHERE id_negocio_fk = auth.parameter('tenant_id') AND id_sucursal_fk IN auth.parameter('branch_ids') AND id_estatus_fk = 1
       - SELECT CAST(id_venta_partida_impuesto_pk AS TEXT) AS id, * FROM "ope"."ope_venta_partida_impuesto" WHERE id_negocio_fk = auth.parameter('tenant_id') AND id_sucursal_fk IN auth.parameter('branch_ids') AND id_estatus_fk = 1

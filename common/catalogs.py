@@ -32,6 +32,8 @@ SUGGESTED_PRESENTATIONS = "suggested_presentations"
 CREDIT_STATES = "credit_states"
 CREDIT_TERM_TYPES = "credit_term_types"
 PAYMENT_FREQUENCIES = "payment_frequencies"
+DELIVERY_STATES = "delivery_states"
+DELIVERY_OMISSION_REASONS = "delivery_omission_reasons"
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,8 @@ CATALOGS: dict[str, Catalog] = {
     CREDIT_STATES: Catalog("estado_credito"),
     CREDIT_TERM_TYPES: Catalog("tipo_plazo_credito"),
     PAYMENT_FREQUENCIES: Catalog("frecuencia_pago"),
+    DELIVERY_STATES: Catalog("estado_envio"),
+    DELIVERY_OMISSION_REASONS: Catalog("motivo_omision"),
 }
 
 

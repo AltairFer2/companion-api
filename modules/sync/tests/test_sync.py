@@ -1,5 +1,6 @@
 """Sincronización: token de PowerSync, su llave pública y la subida de cambios."""
 
+import re
 import uuid
 from typing import Any
 
@@ -597,6 +598,23 @@ def test_powersync_can_read_every_published_table_whole() -> None:
         ).fetchone()
     assert unreadable == []
     assert published is not None and published[0] > 0
+
+
+def test_devices_only_receive_published_tables() -> None:
+    """Una consulta de las reglas sobre una tabla sin publicar rompe la sincronización."""
+    rules = (settings.BASE_DIR / "powersync" / "sync-config.yaml").read_text(encoding="utf-8")
+    synced = set(re.findall(r'FROM "\w+"\."(\w+)"', rules))
+    with database.supervisor_connection(_database_name()) as supervisor:
+        published = {
+            row[0]
+            for row in supervisor.execute(
+                "SELECT tablename FROM pg_publication_tables WHERE pubname = 'powersync'"
+            )
+        }
+
+    assert synced <= published
+    assert {"ope_envio_ticket", "cat_estado_envio", "cat_motivo_omision"} <= synced
+    assert published.isdisjoint({"ope_envio_ticket_contenido", "ope_plantilla_ticket"})
 
 
 def test_a_table_with_sensitive_data_cannot_be_published() -> None:
