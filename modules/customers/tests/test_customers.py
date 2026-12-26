@@ -1,8 +1,10 @@
 """Clientes: su teléfono y su correo van cifrados."""
 
 import uuid
+from io import StringIO
 
 import pytest
+from django.core.management import call_command
 from django.db import connection
 
 from common import rotation, testing
@@ -133,7 +135,7 @@ def test_sensitive_data_can_be_changed_and_cleared(owner: Actor) -> None:
     changed = owner.patch(f"/customers/{customer['id']}/", {"phone": "5511112222", "email": ""})
 
     assert changed.status_code == 200, changed.data
-    assert changed.data["phone"] == "+5511112222"
+    assert changed.data["phone"] == "+525511112222"
     assert changed.data["email"] is None
     assert owner.get("/customers/", phone="5511112222").data["count"] == 1
     assert owner.get("/customers/", phone="+52 55 1234 5678").data["count"] == 0
@@ -216,7 +218,7 @@ def test_import_creates_customers_and_turns_on_their_credit(owner: Actor) -> Non
     assert response.status_code == 200, response.data
     assert response.data["totals"] == {"created": 2, "updated": 0, "failed": 0}
     customers = _customers_by_name(owner)
-    assert customers["Ana López"]["phone"] == "+5512345678"
+    assert customers["Ana López"]["phone"] == "+525512345678"
     assert customers["Ana López"]["credit_enabled"] is True
     assert customers["Ana López"]["credit_limit"] == "500.00"
     assert customers["Beto Ruiz"]["credit_enabled"] is False
@@ -261,3 +263,46 @@ def test_a_viewer_cannot_import_customers(owner: Actor) -> None:
     viewer = testing.invite(owner, f"{uuid.uuid4().hex[:6]}@example.com", ROLE_VIEWER)
 
     assert testing.import_file(viewer, "customers", CUSTOMERS_CSV).status_code == 403
+
+
+# --- Lada de los teléfonos ya guardados ---------------------------------------------
+
+
+def _store_phone_without_code(owner: Actor, name: str) -> str:
+    """Un teléfono como lo guardaba la API antes de agregar la lada de México."""
+    return str(owner.post("/customers/", {"name": name, "phone": "+5512345678"}).data["id"])
+
+
+def _fix_phone_codes(*options: str) -> str:
+    output = StringIO()
+    call_command("fix_phone_codes", *options, stdout=output)
+    return output.getvalue()
+
+
+def test_counting_phones_without_country_code_changes_nothing(
+    owner: Actor, other_owner: Actor
+) -> None:
+    customer = _store_phone_without_code(owner, "Ana")
+    _store_phone_without_code(other_owner, "Eva")
+    owner.post("/customers/", {"name": "Beto", "phone": "5587654321"})
+    before = owner.get(f"/customers/{customer}/").data
+
+    output = _fix_phone_codes()
+
+    assert "2 de 3 teléfonos sin lada" in output
+    assert "12345678" not in output
+    assert owner.get(f"/customers/{customer}/").data == before
+    assert "2 de 3" in _fix_phone_codes(), "Contar no corrige"
+
+
+def test_confirming_adds_the_code_only_where_it_is_missing(owner: Actor) -> None:
+    customer = _store_phone_without_code(owner, "Ana")
+    abroad = owner.post("/customers/", {"name": "Joe", "phone": "+14155552671"}).data["id"]
+
+    assert "1 de 2 teléfonos corregidos" in _fix_phone_codes("--confirmar")
+
+    assert owner.get(f"/customers/{customer}/").data["phone"] == "+525512345678"
+    assert owner.get(f"/customers/{abroad}/").data["phone"] == "+14155552671"
+    found = owner.get("/customers/", phone="5512345678").data["results"]
+    assert [row["id"] for row in found] == [customer], "La huella de búsqueda también cambia"
+    assert "0 de 2" in _fix_phone_codes("--confirmar")

@@ -176,10 +176,31 @@ def normalize_email(value: str) -> str:
     return value.strip().lower()
 
 
+MEXICO_CODE = "52"
+NATIONAL_PHONE_DIGITS = 10
+
+
 def normalize_phone(value: str) -> str:
-    """Deja el teléfono en formato E.164: un `+` y solo dígitos."""
+    """Deja el teléfono en formato E.164: un `+` y solo dígitos.
+
+    Diez dígitos sin `+` son un número de México capturado sin lada
+    internacional. Lo que ya trae `+` se respeta: puede ser de otro país.
+    """
     digits = "".join(character for character in value if character.isdigit())
-    return f"+{digits}" if digits else ""
+    if not digits:
+        return ""
+    if "+" not in value and len(digits) == NATIONAL_PHONE_DIGITS:
+        digits = f"{MEXICO_CODE}{digits}"
+    return f"+{digits}"
+
+
+def lacks_country_code(phone: str) -> bool:
+    """Si un teléfono ya guardado parece de México sin su lada (`+5512345678`).
+
+    Así los dejaba la API antes de agregar `+52`. No es una certeza: hay países
+    cuyos números completos también suman diez dígitos.
+    """
+    return phone.startswith("+") and len(phone) == NATIONAL_PHONE_DIGITS + 1
 
 
 def column_of(model: type[models.Model], field_name: str) -> str:

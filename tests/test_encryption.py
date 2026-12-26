@@ -108,6 +108,26 @@ def test_normalizers() -> None:
     assert encryption.normalize_phone("sin número") == ""
 
 
+@pytest.mark.parametrize(
+    ("captured", "stored"),
+    [
+        ("5512345678", "+525512345678"),
+        ("(55) 1234-5678", "+525512345678"),
+        ("+5512345678", "+5512345678"),
+        ("+1 415 555 2671", "+14155552671"),
+        ("+45 12 34 56 78", "+4512345678"),
+        ("+55 11 91234 5678", "+5511912345678"),
+        ("525512345678", "+525512345678"),
+        ("123456789", "+123456789"),
+        ("+525512345678", "+525512345678"),
+    ],
+)
+def test_only_ten_digits_without_a_plus_get_the_mexican_code(captured: str, stored: str) -> None:
+    assert encryption.normalize_phone(captured) == stored
+    # Volver a guardar lo ya guardado nunca lo cambia: así lo hace la rotación de llaves.
+    assert encryption.normalize_phone(stored) == stored
+
+
 # --- En los modelos ---------------------------------------------------------------
 
 

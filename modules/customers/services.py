@@ -13,6 +13,7 @@ from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 
 from common import imports
+from common.encryption import lacks_country_code
 from common.errors import NotFoundError
 from common.services import BaseService
 from modules.customers.models import Customer, CustomerContact
@@ -62,6 +63,32 @@ def ensure_customer(customer_id: uuid.UUID) -> None:
 
 def customer_names(customer_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
     return dict(Customer.all_objects.filter(pk__in=customer_ids).values_list("id", "name"))
+
+
+@dataclass(frozen=True)
+class PhoneReview:
+    reviewed: int
+    without_country_code: int
+
+
+@transaction.atomic
+def review_phone_codes(*, fix: bool = False) -> PhoneReview:
+    """Cuenta los teléfonos guardados sin lada internacional en el negocio de la
+    transacción. Solo con `fix` les agrega la de México."""
+    contacts = CustomerContact.all_objects.filter(phone_encrypted__isnull=False).order_by("pk")
+    if fix:
+        contacts = contacts.select_for_update()
+    reviewed = found = 0
+    for contact in contacts:
+        reviewed += 1
+        phone = contact.phone
+        if not lacks_country_code(phone):
+            continue
+        found += 1
+        if fix:
+            contact.phone = phone.removeprefix("+")
+            contact.save()
+    return PhoneReview(reviewed, found)
 
 
 # Valor de cada dato de crédito y de VIP en un cliente nuevo.
