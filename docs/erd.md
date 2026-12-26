@@ -65,7 +65,7 @@ M7 (alcance del esqueleto) quedó resuelto: se construye todo.
 
 ## Diferencias al implementar
 
-Lo que cambió respecto a este documento al escribir las migraciones 0001 a 0006. La base real es la referencia.
+Lo que cambió respecto a este documento al escribir las migraciones. La base real es la referencia.
 
 | Tabla | Diferencia | Motivo |
 |-------|------------|--------|
@@ -86,6 +86,11 @@ Lo que cambió respecto a este documento al escribir las migraciones 0001 a 0006
 | `ope_venta` | Lleva `consecutivo`, único por dispositivo | El folio es la serie del dispositivo más ese consecutivo; guardarlo evita interpretar el texto del folio |
 | `ope_venta` | Lleva `cancelada_en` y `motivo_cancelacion` | La cancelación no borra ni edita partidas: deja constancia de cuándo y por qué |
 | `ope_venta_partida` | `cantidad` es `numeric(14,3)` | Productos a granel vendidos por peso |
+| `ope_envio_ticket_contenido` | Tabla nueva (migración 0013) con el teléfono destino cifrado y el texto que se mandó; no van en `ope_envio_ticket` | `ope_envio_ticket` baja a los dispositivos y no puede guardar datos sensibles, igual que `ope_cliente_contacto` |
+| `ope_envio_ticket` | Un solo envío automático por venta, aunque la plantilla cambie; cada reenvío manual es otra fila (`es_manual`) | Con la regla anterior, por versión de plantilla, editar la plantilla entre dos entregas del mismo evento mandaba el ticket dos veces |
+| `ope_envio_ticket` | Se agregan `id_motivo_omision_fk`, `es_simulado` y `ultimo_intento_en`; `error` se llama `ultimo_error` y solo guarda la clase del error | Decir por qué no salió un ticket, distinguir los de `LoggingGateway` y contar el límite del día |
+| `cat_motivo_omision` | Catálogo nuevo (migración 0013) | Los motivos son un catálogo, no un texto |
+| `ope_cuenta_whatsapp`, `cat_estado_vinculacion` | No se crean en la 0013: llegan con el Bloque B de la Fase 9 | La cuenta depende de cómo se vincule con el proyecto de WhatsApp, que todavía no se diseña |
 
 ## Esquema `cat`
 
@@ -123,8 +128,9 @@ Llave primaria `smallint` con valores fijos. Cada tabla tiene `clave` (texto cor
 | `cat_tipo_movimiento_puntos` | compra, canje, ajuste | | 12 |
 | `cat_estado_venta` | completada, cancelada | | 7 |
 | `cat_estado_envio` | pendiente, enviado, fallido, omitido | | 9 |
+| `cat_motivo_omision` | sin teléfono, sin consentimiento, venta cancelada, venta tardía (más de 24 horas desde el cobro), límite diario | | 9 |
 | `cat_estado_evento` | pendiente, publicado, fallido | | 4 |
-| `cat_estado_vinculacion` | sin vincular, esperando código, vinculada, desconectada | | 9 |
+| `cat_estado_vinculacion` | sin vincular, esperando código, vinculada, desconectada | | 9 (Bloque B) |
 | `cat_estado_turno_caja` | abierto, cerrado | | 12 |
 | `cat_estado_conteo` | borrador, aplicado, cancelado | | 11 |
 | `cat_estado_traspaso` | borrador, enviado, recibido, cancelado | | 11 |
@@ -302,7 +308,8 @@ erDiagram
     ope_venta ||--|{ ope_venta_pago : "se paga con"
     ope_metodo_pago ||--o{ ope_venta_pago : "es la forma de"
     ope_venta ||--o{ ope_envio_ticket : "manda su ticket en"
-    ope_plantilla_ticket ||--o{ ope_envio_ticket : "se usó en"
+    ope_plantilla_ticket |o--o{ ope_envio_ticket : "se usó en"
+    ope_envio_ticket ||--o| ope_envio_ticket_contenido : "mandó"
     ope_venta ||--o{ ope_devolucion : "se devuelve en"
     ope_caja ||--o{ ope_turno_caja : "se abre en"
     ope_turno_caja |o--o{ ope_venta : "se cobra en"
@@ -374,13 +381,17 @@ El saldo de una cuenta es su importe menos sus abonos. No se guarda aparte.
 
 | Tabla | Para qué | Campos propios | Baja al dispositivo | Fase |
 |-------|----------|----------------|---------------------|-----------|
-| `ope_cuenta_whatsapp` | La cuenta personal de WhatsApp desde la que el negocio envía sus tickets. Se vincula desde la app | `id_sucursal_fk` (nulo: todo el negocio), `telefono_cifrado`, `id_estado_vinculacion_fk`, `vinculada_en`, `ultima_conexion_en` | Negocio (para mostrar si está vinculada, sin el teléfono) | 9 |
-| `ope_plantilla_ticket` | Plantilla del ticket | `nombre`, `encabezado`, `cuerpo`, `pie`, `version_plantilla`, `es_predeterminada` | No | 9 |
-| `ope_envio_ticket` | Cada envío, con su resultado | `id_sucursal_fk`, `id_venta_fk`, `id_plantilla_ticket_fk`, `version_plantilla`, `telefono_destino_cifrado`, `id_estado_envio_fk`, `intentos`, `proximo_intento_en`, `id_externo`, `error`, `llave_idempotencia` (única), `enviado_en` | Sucursal (para mostrar "pendiente" o "enviado") | 9 |
+| `ope_cuenta_whatsapp` | La cuenta personal de WhatsApp desde la que el negocio envía sus tickets. Se vincula desde la app | `id_sucursal_fk` (nulo: todo el negocio), `telefono_cifrado`, `id_estado_vinculacion_fk`, `vinculada_en`, `ultima_conexion_en` | Negocio (para mostrar si está vinculada, sin el teléfono) | 9 (Bloque B) |
+| `ope_plantilla_ticket` | Plantilla del ticket. Cada negocio nace con la predeterminada y puede editarla | `nombre` (único por negocio), `encabezado`, `cuerpo`, `pie`, `version_plantilla` (sube al cambiar el texto), `es_predeterminada` | No | 9 |
+| `ope_envio_ticket` | Cada envío, con su resultado | `id_sucursal_fk`, `id_venta_fk`, `id_plantilla_ticket_fk` y `version_plantilla` (nulos hasta que se arma el texto), `id_estado_envio_fk`, `id_motivo_omision_fk` (solo si se omitió), `es_manual`, `es_simulado`, `intentos`, `ultimo_intento_en`, `proximo_intento_en`, `enviado_en`, `id_externo`, `ultimo_error` (solo la clase del error), `llave_idempotencia` (única por negocio) | Sucursal (para mostrar si el ticket salió) | 9 |
+| `ope_envio_ticket_contenido` | A quién se mandó y qué decía. Un registro por envío | `id_envio_ticket_fk` (único), `telefono_destino_cifrado`, `texto`, `id_llave_cifrado_fk` | No | 9 |
 
 Notas:
 
-- Hay un solo envío por venta y versión de plantilla.
+- Hay un solo envío automático por venta, aunque la plantilla cambie. Cada reenvío manual es un envío aparte y cuenta para el límite diario.
+- Una venta sin cliente no deja envío. Si falta el teléfono o el consentimiento, el envío queda omitido con su motivo.
+- El texto se arma en el primer intento y cada reintento manda el mismo. El teléfono es siempre el vigente.
+- `proximo_intento_en` cumple dos papeles: mientras el ticket sale lo mantiene apartado, y si falló dice cuándo reintentar.
 - Un negocio puede tener más de una cuenta de WhatsApp: cada una es una fila de `ope_cuenta_whatsapp`. El propietario prevé enviar desde dos cuentas personales.
 - La sesión de WhatsApp (lo que da acceso a la cuenta) **nunca se guarda en esta base**. Vive en el servicio de WhatsApp. Aquí solo se sabe si la cuenta está vinculada.
 - El campo se llama `version_plantilla` porque `version` ya es la columna común de concurrencia.
@@ -416,7 +427,7 @@ La regla de permisos de un usuario es **su rol**, y se elige al darlo de alta en
 | Empleados (`empleados`) | Todo | Todo | Ver | — | — | Ver |
 | Comisiones (`comisiones`) | Todo | Todo | Ver | Ver las suyas | — | Ver |
 | Finanzas (`finanzas`) | Todo | Todo | Gastos y ver cuentas | Registrar abonos | — | Ver |
-| Tickets por WhatsApp (`mensajeria`) | Todo | Todo | Enviar y ver envíos | Enviar | — | Ver envíos |
+| Tickets por WhatsApp (`mensajeria`) | Todo | Todo | Enviar y ver envíos | Enviar y ver envíos | — | Ver envíos |
 | Bitácora (`auditoria`) | Ver | Ver | — | — | — | — |
 
 - Acciones básicas de cada recurso: `ver`, `crear`, `editar` e `inactivar`. No existe "borrar".
@@ -434,7 +445,7 @@ Base de las reglas de sincronización. Solo se sincronizan registros activos.
 | Todo el negocio | Sucursales, propiedades, nombres de usuarios, catálogo completo (categorías, impuestos, productos, variantes, códigos, atributos, recetas, listas y precios), descuentos, formas de pago, clientes, proveedores, puestos y empleados, categorías de gasto, cuentas por cobrar y sus abonos, estado de la cuenta de WhatsApp |
 | Solo sus sucursales | Dispositivos, existencias, conteos, traspasos, cajas, turnos y movimientos de caja, ventas recientes con sus partidas, impuestos, pagos y devoluciones, cotizaciones, pedidos, compras, gastos, estado de los tickets enviados |
 | Solo el propio usuario | Su negocio y su resumen de permisos (este último no es una tabla) |
-| Nunca | Identidades, sesiones, invitaciones, PIN, roles y permisos, membresías, llaves de cifrado y rotaciones, planes y consumo, movimientos de inventario históricos, discrepancias, puntos de lealtad, comisiones, cuentas por pagar, plantillas de ticket, bitácora, eventos pendientes, llaves de idempotencia y migraciones |
+| Nunca | Identidades, sesiones, invitaciones, PIN, roles y permisos, membresías, llaves de cifrado y rotaciones, planes y consumo, movimientos de inventario históricos, discrepancias, puntos de lealtad, comisiones, cuentas por pagar, plantillas de ticket, el teléfono y el texto de los tickets enviados, bitácora, eventos pendientes, llaves de idempotencia y migraciones |
 
 Las columnas cifradas y sus huellas nunca bajan: un dispositivo recibe el nombre de un cliente, pero no su teléfono ni su correo. Esos datos se piden a la API, con conexión y con permiso.
 

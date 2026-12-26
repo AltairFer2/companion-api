@@ -79,4 +79,4 @@ Firebase solo da la identidad. La app obtiene un ID token de Firebase y lo cambi
 
 - Con Docker: `make up` levanta PostgreSQL 18 y Redis (`docker/docker-compose.yml`).
 - Sin Docker: cualquier PostgreSQL 18 local sirve; basta apuntar `COMPANION_BD_HOST` y `COMPANION_BD_PUERTO` en `.env.dev` y definir ahí el usuario supervisor.
-- `COMPANION_TAREAS_EN_LINEA=si` ejecuta las tareas dentro de la petición, sin Redis ni worker.
+- `COMPANION_TAREAS_EN_LINEA=si` ejecuta las tareas dentro de la petición, sin Redis ni worker. Sin Celery Beat tampoco corren los barridos: lo que quede pendiente se retoma cuando exista.
