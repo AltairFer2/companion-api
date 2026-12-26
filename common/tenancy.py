@@ -72,6 +72,13 @@ def activate(context: SessionContext) -> None:
     _current.set(context)
 
 
+def all_tenant_ids() -> list[uuid.UUID]:
+    """Todos los negocios, activos o no. Para las tareas de la plataforma."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT id_negocio_pk FROM sis.sis_negocio")
+        return [row[0] for row in cursor.fetchall()]
+
+
 def clear() -> None:
     """Olvida el contexto del lado de Python. La base ya olvidó el suyo."""
     _current.set(_EMPTY)

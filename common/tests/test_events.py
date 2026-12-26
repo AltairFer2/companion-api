@@ -2,13 +2,19 @@
 
 import uuid
 from collections import defaultdict
+from datetime import timedelta
+from typing import Any
 
 import pytest
+from django.conf import settings
+from kombu.exceptions import OperationalError
 
 from common import events
 from common.constants import EVENT_FAILED, EVENT_PENDING, EVENT_PUBLISHED
 from common.models import PendingEvent
+from common.tasks import deliver_event, sweep_pending_events
 from common.testing import Actor, acting_as
+from config import celery_app
 
 pytestmark = pytest.mark.django_db
 
@@ -81,3 +87,64 @@ def test_an_event_of_another_business_cannot_be_delivered(
 def test_unknown_event_types_cannot_be_subscribed() -> None:
     with pytest.raises(ValueError, match="desconocido"):
         events.subscribe("inventado.evento")
+
+
+# --- Redis caído y barrido ----------------------------------------------------------
+
+
+@pytest.fixture
+def broken_redis(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise OperationalError("redis://usuario:clave@servidor")
+
+    monkeypatch.setattr(deliver_event, "apply_async", refuse)
+
+
+def test_a_redis_failure_never_reaches_whoever_published(
+    owner: Actor,
+    received: list[PendingEvent],
+    broken_redis: None,
+    django_capture_on_commit_callbacks: Any,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with django_capture_on_commit_callbacks(execute=True):
+        event = _publish(owner)
+
+    with acting_as(owner.tenant_id):
+        assert PendingEvent.objects.get(pk=event.id).state_id == EVENT_PENDING
+    assert received == []
+    assert "OperationalError" in caplog.text
+    assert "clave" not in caplog.text
+
+
+def test_the_sweep_delivers_what_redis_never_received(
+    owner: Actor,
+    other_owner: Actor,
+    received: list[PendingEvent],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mine, theirs = _publish(owner), _publish(other_owner)
+    # La fecha de cambio la pone la base: en lugar de moverla, se mueve el margen.
+    monkeypatch.setattr(events, "SWEEP_AFTER", timedelta(minutes=-1))
+
+    sweep_pending_events()
+    sweep_pending_events()
+
+    assert {event.id for event in received} == {mine.id, theirs.id}
+    assert len(received) == 2
+
+
+def test_the_sweep_leaves_recent_events_to_their_own_retries(
+    owner: Actor, received: list[PendingEvent]
+) -> None:
+    _publish(owner)
+
+    assert events.sweep_pending() == 0
+    assert received == []
+
+
+def test_every_periodic_task_exists() -> None:
+    celery_app.loader.import_default_modules()
+    scheduled = {entry["task"] for entry in settings.CELERY_BEAT_SCHEDULE.values()}
+
+    assert scheduled <= set(celery_app.tasks)

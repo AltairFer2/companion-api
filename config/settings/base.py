@@ -205,11 +205,21 @@ CELERY_TASK_EAGER_PROPAGATES = True
 CELERY_TIMEZONE = SERVER_TIME_ZONE
 CELERY_ENABLE_UTC = False
 CELERY_TASK_IGNORE_RESULT = True
+# Quien cobra no espera a Redis: si no responde pronto se sigue, y el barrido
+# retoma lo que quedó pendiente en la base.
+CELERY_TASK_PUBLISH_RETRY = False
+CELERY_BROKER_TRANSPORT_OPTIONS = {"socket_connect_timeout": 1, "max_retries": 0}
+SWEEP_SECONDS = 5 * 60
 CELERY_BEAT_SCHEDULE = {
     # Revisa cada día si ya toca rotar la llave de cifrado.
     "rotar-llave-de-cifrado": {
         "task": "common.tasks.rotate_keys_if_due",
         "schedule": 24 * 60 * 60,
+    },
+    # Retoma lo que se guardó sin poder publicarse o quedó a medias.
+    "barrer-eventos-pendientes": {
+        "task": "common.tasks.sweep_pending_events",
+        "schedule": SWEEP_SECONDS,
     },
 }
 

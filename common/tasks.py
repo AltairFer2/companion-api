@@ -18,6 +18,12 @@ def deliver_event(self, tenant_id: str, event_id: str) -> None:  # type: ignore[
 
 
 @shared_task  # type: ignore[untyped-decorator]
+def sweep_pending_events() -> None:
+    """Tarea periódica: retoma los eventos que se quedaron sin entregar."""
+    events.sweep_pending()
+
+
+@shared_task  # type: ignore[untyped-decorator]
 def rotate_keys_if_due() -> None:
     """Tarea diaria: rota la llave de cifrado cuando ya cumplió sus días."""
     from common import rotation

@@ -43,13 +43,6 @@ def _rotation_days() -> int:
     return int(row[0])
 
 
-def _tenant_ids() -> list[uuid.UUID]:
-    """Todos los negocios, activos o no: sus datos también se vuelven a cifrar."""
-    with connection.cursor() as cursor:
-        cursor.execute("SELECT id_negocio_pk FROM sis.sis_negocio")
-        return [row[0] for row in cursor.fetchall()]
-
-
 def is_due() -> bool:
     """Si la llave vigente ya cumplió los días configurados."""
     with transaction.atomic(), tenancy.session(_ROTATION_CONTEXT):
@@ -88,7 +81,7 @@ def _reencrypt_all(new_key: EncryptionKey, batch_size: int) -> int:
     for model in encryption.encrypted_models():
         # Una tabla de negocio solo se ve negocio por negocio; una global, de una vez.
         scopes: list[uuid.UUID | None] = (
-            list(_tenant_ids()) if encryption.is_tenant_model(model) else [None]
+            list(tenancy.all_tenant_ids()) if encryption.is_tenant_model(model) else [None]
         )
         for tenant_id in scopes:
             context = tenancy.SessionContext(tenant_id=tenant_id, origin=ORIGIN_KEY_ROTATION)

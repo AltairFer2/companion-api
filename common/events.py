@@ -11,12 +11,13 @@ import logging
 import uuid
 from collections import defaultdict
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any
 
 from django.db import transaction
 from django.utils import timezone
 
-from common import tenancy
+from common import background, tenancy
 from common.constants import EVENT_FAILED, EVENT_PENDING, EVENT_PUBLISHED, ORIGIN_SYSTEM
 from common.models import PendingEvent
 
@@ -36,6 +37,10 @@ EVENT_TYPE_IDS: dict[str, int] = {
 EVENT_TYPE_KEYS: dict[int, str] = {type_id: key for key, type_id in EVENT_TYPE_IDS.items()}
 
 MAX_ATTEMPTS = 5
+# El barrido no toca lo que todavía está dentro de sus reintentos normales, que
+# esperan cuatro minutos como máximo entre uno y otro.
+SWEEP_AFTER = timedelta(minutes=10)
+SWEEP_BATCH = 500
 
 Handler = Callable[[PendingEvent], None]
 _handlers: defaultdict[str, list[Handler]] = defaultdict(list)
@@ -62,7 +67,8 @@ def publish(event_type: str, source_id: uuid.UUID, payload: dict[str, Any]) -> P
     """Deja el evento pendiente en la transacción actual.
 
     Se entrega cuando la transacción se confirma; si esta se revierte, el
-    evento desaparece con ella.
+    evento desaparece con ella. Si en ese momento Redis no responde, el evento
+    sigue pendiente y lo entrega el barrido.
     """
     event: PendingEvent = PendingEvent.objects.create(
         event_type_id=EVENT_TYPE_IDS[event_type],
@@ -78,7 +84,32 @@ def publish(event_type: str, source_id: uuid.UUID, payload: dict[str, Any]) -> P
 def _enqueue(tenant_id: str, event_id: str) -> None:
     from common.tasks import deliver_event
 
-    deliver_event.delay(tenant_id, event_id)
+    background.enqueue(deliver_event, tenant_id, event_id)
+
+
+def sweep_pending() -> int:
+    """Vuelve a encolar los eventos que nadie entregó. Devuelve cuántos.
+
+    Cubre lo que se guardó mientras Redis no respondía y lo que un proceso dejó
+    a medias al caerse. Encolar de más no repite nada: se entrega una sola vez.
+    """
+    found = 0
+    for tenant_id in tenancy.all_tenant_ids():
+        with (
+            transaction.atomic(),
+            tenancy.session(tenancy.SessionContext(tenant_id=tenant_id, origin=ORIGIN_SYSTEM)),
+        ):
+            stale = list(
+                PendingEvent.objects.filter(
+                    state_id=EVENT_PENDING, updated_at__lt=timezone.now() - SWEEP_AFTER
+                )
+                .order_by("pk")
+                .values_list("id", flat=True)[:SWEEP_BATCH]
+            )
+        for event_id in stale:
+            _enqueue(str(tenant_id), str(event_id))
+        found += len(stale)
+    return found
 
 
 def deliver(tenant_id: uuid.UUID, event_id: uuid.UUID) -> bool:
