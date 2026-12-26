@@ -11,7 +11,7 @@ import calendar
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 from typing import Any
 
@@ -160,7 +160,7 @@ def schedule_for(
     """Número, fecha y monto de cada pago. El último absorbe los centavos del reparto."""
     if terms.term_type_id == TERM_DEADLINE:
         if terms.deadline is None or terms.deadline < start:
-            raise InvalidTermsError("La fecha límite no puede ser anterior a hoy.")
+            raise InvalidTermsError("La fecha límite no puede ser anterior a la fecha del crédito.")
         if terms.number_of_payments is not None or terms.frequency_id is not None:
             raise InvalidTermsError("Con fecha límite no se indican pagos ni frecuencia.")
         return [(1, terms.deadline, total)]
@@ -288,30 +288,45 @@ def _current_branch() -> uuid.UUID | None:
     return iam.device_branch(device_id) if device_id is not None else None
 
 
-def _next_folio() -> tuple[int, str]:
-    """Consecutivo del negocio: C-000001. El candado dura lo que la transacción."""
+def _lock_credits() -> None:
+    """Los créditos del negocio se otorgan de uno en uno: así dos a la vez no
+    rebasan juntos el límite del cliente ni toman el mismo folio. El candado dura
+    lo que la transacción."""
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
             [f"credito:{tenancy.current_tenant_id()}"],
         )
+
+
+def _next_folio() -> tuple[int, str]:
+    """Consecutivo del negocio: C-000001. Quien lo pide ya tiene el candado de los créditos."""
     last = Credit.all_objects.order_by("-sequence").values_list("sequence", flat=True).first()
     sequence = (last or 0) + 1
     return sequence, f"{FOLIO_PREFIX}-{sequence:0{FOLIO_DIGITS}d}"
 
 
-def _ensure_customer_can_owe(customer_id: uuid.UUID, amount: Decimal) -> customers.CreditSettings:
+def _settings_to_owe(customer_id: uuid.UUID) -> customers.CreditSettings:
     settings = customers.credit_settings(customer_id)
     if not settings.enabled:
         raise CreditNotEnabledError(f"{settings.name} no tiene el crédito activo.")
-    if settings.limit > ZERO:
-        debt = customer_debt(customer_id)
-        if debt + amount > settings.limit:
-            available = max(settings.limit - debt, ZERO)
-            raise CreditLimitExceededError(
-                f"El crédito rebasa el límite de {settings.name}: le quedan ${available:,.2f}."
-            )
     return settings
+
+
+def _ensure_within_limit(
+    customer_id: uuid.UUID, settings: customers.CreditSettings, total: Decimal
+) -> None:
+    """El límite es lo más que el cliente puede deber, y lo que debe lleva el interés:
+    por eso el crédito nuevo cuenta con el suyo."""
+    if settings.limit == ZERO:
+        return
+    debt = customer_debt(customer_id)
+    if debt + total > settings.limit:
+        available = max(settings.limit - debt, ZERO)
+        raise CreditLimitExceededError(
+            f"El crédito de ${total:,.2f} rebasa el límite de {settings.name}: "
+            f"le quedan ${available:,.2f}."
+        )
 
 
 @transaction.atomic
@@ -324,14 +339,22 @@ def grant_credit(
     rate: Decimal | None = None,
     sale_id: uuid.UUID | None = None,
     branch_id: uuid.UUID | None = None,
+    granted_at: datetime | None = None,
 ) -> Credit:
-    """Otorga un crédito con su calendario y deja pendiente el evento `credito.otorgado`."""
-    settings = _ensure_customer_can_owe(customer_id, amount)
+    """Otorga un crédito con su calendario y deja pendiente el evento `credito.otorgado`.
+
+    `granted_at` es cuándo se acordó: una venta cobrada sin conexión sube después,
+    y su crédito y su calendario cuentan desde que se cobró. Sin él, es ahora.
+    """
+    # Antes de mirar lo que debe: quien llega después ve ya este crédito.
+    _lock_credits()
+    settings = _settings_to_owe(customer_id)
     # Sin tasa indicada se aplica la que el negocio fijó a ese cliente.
     applied_rate = validate_rate(settings.rate if rate is None else rate)
     interest = interest_for(amount, applied_rate)
     total = amount + interest
-    granted_at = timezone.now()
+    _ensure_within_limit(customer_id, settings, total)
+    granted_at = granted_at or timezone.now()
     schedule = schedule_for(total, timezone.localdate(granted_at), terms)
     sequence, folio = _next_folio()
     credit: Credit = Credit.objects.create(

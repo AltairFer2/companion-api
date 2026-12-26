@@ -550,8 +550,10 @@ def test_inactivated_payment_methods_are_never_brought_back(
 # --- Venta a crédito ----------------------------------------------------------------
 
 
-def _credit_customer(owner: Actor) -> str:
-    response = owner.post("/customers/", {"name": "Luis Pérez", "credit_enabled": True})
+def _credit_customer(owner: Actor, rate: str = "0") -> str:
+    response = owner.post(
+        "/customers/", {"name": "Luis Pérez", "credit_enabled": True, "credit_rate": rate}
+    )
     assert response.status_code == 201, response.data
     return str(response.data["id"])
 
@@ -623,6 +625,149 @@ def test_cancelling_a_sale_on_credit_cancels_its_credit(seller: Actor) -> None:
     credit = seller.get("/credits/", sale_id=sale["id"]).data["results"][0]
     assert credit["state_id"] == 3
     assert credit["cancellation_reason"] == "Devolvió todo"
+
+
+def _sale_on_credit(seller: Actor, customer: str, terms: dict[str, Any]) -> dict[str, Any]:
+    """Tres cuadernos de cien pesos: cien al contado y doscientos a crédito."""
+    return {
+        "customer_id": customer,
+        "lines": [{"variant_id": _variant(seller, "CUA", "100.00"), "quantity": "3"}],
+        "payments": [
+            {"payment_method": _method(seller), "amount": "100.00"},
+            {"payment_method": _method(seller, "Crédito"), "amount": "200.00"},
+        ],
+        "credit_terms": terms,
+    }
+
+
+def _stored_credits(owner: Actor) -> int:
+    return int(owner.get("/credits/").data["count"])
+
+
+def test_a_sale_on_credit_charged_offline_grants_the_credit_from_the_day_it_was_charged(
+    seller: Actor,
+) -> None:
+    customer = _credit_customer(seller)
+    operation = _sale_operation(
+        {
+            **_sale_on_credit(seller, customer, CREDIT_TERMS),
+            "occurred_at": "2026-01-10T23:30:00-06:00",
+            "expected_total": "300.00",
+        }
+    )
+
+    result = _upload(seller, operation)
+
+    assert result["status"] == "accepted", result
+    sale = seller.get(f"/sales/{operation['id']}/").data
+    assert (sale["folio"], sale["total"], sale["paid_total"]) == ("A-000001", "300.00", "300.00")
+    (credit,) = seller.get("/credits/", sale_id=operation["id"]).data["results"]
+    assert (credit["customer_id"], credit["concept"]) == (customer, "Venta A-000001")
+    assert (credit["amount"], credit["rate"], credit["interest"], credit["total"]) == (
+        "200.00",
+        "10.00",
+        "20.00",
+        "220.00",
+    )
+    # El crédito es del día en que se cobró, no del día en que la venta subió.
+    assert credit["granted_at"] == "2026-01-10T23:30:00-06:00"
+    assert [(row["due_date"], row["amount"]) for row in credit["schedule"]] == [
+        ("2026-01-17", "110.00"),
+        ("2026-01-24", "110.00"),
+    ]
+
+
+def test_a_deadline_on_the_day_of_the_sale_stands_when_the_sale_uploads_later(
+    seller: Actor,
+) -> None:
+    customer = _credit_customer(seller)
+    terms = {"term_type_id": 2, "deadline": "2026-01-10"}
+    operation = _sale_operation(
+        {**_sale_on_credit(seller, customer, terms), "occurred_at": "2026-01-10T10:00:00-06:00"}
+    )
+
+    result = _upload(seller, operation)
+
+    assert result["status"] == "accepted", result
+    (credit,) = seller.get("/credits/", sale_id=operation["id"]).data["results"]
+    assert credit["schedule"] == [{"number": 1, "due_date": "2026-01-10", "amount": "200.00"}]
+
+
+def test_a_sale_on_credit_charged_offline_needs_its_terms(seller: Actor) -> None:
+    customer = _credit_customer(seller)
+    payload = _sale_on_credit(seller, customer, CREDIT_TERMS)
+    del payload["credit_terms"]
+
+    result = _upload(seller, _sale_operation(payload))
+
+    assert (result["status"], result["error"]["code"]) == ("rejected", "venta_invalida")
+    assert _stored_sales(seller.tenant_id) == (0, 0)
+    assert _stored_credits(seller) == 0
+
+
+def test_a_sale_on_credit_over_the_limit_counts_the_interest(seller: Actor) -> None:
+    customer = _credit_customer(seller)
+    # Doscientos a crédito con 10 % son 220.00 de deuda.
+    assert seller.patch(f"/customers/{customer}/", {"credit_limit": "219.99"}).status_code == 200
+    payload = _sale_on_credit(seller, customer, CREDIT_TERMS)
+
+    over = seller.post("/sales/", payload)
+    assert seller.patch(f"/customers/{customer}/", {"credit_limit": "220"}).status_code == 200
+    within = seller.post("/sales/", payload)
+
+    assert (over.status_code, over.data["code"]) == (422, "limite_de_credito_excedido")
+    assert within.status_code == 201, within.data
+    assert (seller.get("/sales/").data["count"], _stored_credits(seller)) == (1, 1)
+
+
+def test_only_who_configures_credit_changes_the_rate_of_a_sale(seller: Actor) -> None:
+    customer = _credit_customer(seller, rate="5")
+    cashier = testing.invite(seller, "cajero-credito@example.com", ROLE_CASHIER)
+    _attach_device(cashier, seller, "B")
+    sale = _sale_on_credit(seller, customer, CREDIT_TERMS)
+    own_rate = {key: value for key, value in CREDIT_TERMS.items() if key != "rate"}
+
+    changed = cashier.post("/sales/", sale)
+    nothing_stored = (seller.get("/sales/").data["count"], _stored_credits(seller))
+    without_rate = cashier.post("/sales/", {**sale, "credit_terms": own_rate})
+    same_rate = cashier.post("/sales/", {**sale, "credit_terms": {**own_rate, "rate": "5.00"}})
+    by_owner = seller.post("/sales/", sale)
+
+    assert (changed.status_code, changed.data["code"]) == (403, "permission_denied")
+    assert nothing_stored == (0, 0)
+    assert [response.status_code for response in (without_rate, same_rate, by_owner)] == [
+        201,
+        201,
+        201,
+    ]
+    rates = {
+        credit["sale_id"]: (credit["rate"], credit["total"])
+        for credit in seller.get("/credits/").data["results"]
+    }
+    assert rates == {
+        without_rate.data["id"]: ("5.00", "210.00"),
+        same_rate.data["id"]: ("5.00", "210.00"),
+        by_owner.data["id"]: ("10.00", "220.00"),
+    }
+
+
+def test_a_cashier_cannot_change_the_rate_in_a_sale_charged_offline(seller: Actor) -> None:
+    customer = _credit_customer(seller, rate="5")
+    cashier = testing.invite(seller, "cajero-credito@example.com", ROLE_CASHIER)
+    _attach_device(cashier, seller, "B")
+    sale = _sale_on_credit(seller, customer, CREDIT_TERMS)
+    own_rate = {key: value for key, value in CREDIT_TERMS.items() if key != "rate"}
+
+    changed = _upload(cashier, _sale_operation(sale))
+    nothing_stored = (_stored_sales(seller.tenant_id), _stored_credits(seller))
+    accepted = _sale_operation({**sale, "credit_terms": own_rate})
+    without_rate = _upload(cashier, accepted)
+
+    assert (changed["status"], changed["error"]["code"]) == ("rejected", "permission_denied")
+    assert nothing_stored == ((0, 0), 0)
+    assert without_rate["status"] == "accepted", without_rate
+    (credit,) = seller.get("/credits/", sale_id=accepted["id"]).data["results"]
+    assert (credit["rate"], credit["total"]) == ("5.00", "210.00")
 
 
 # --- Cliente VIP y consumo ----------------------------------------------------------

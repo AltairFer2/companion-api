@@ -111,6 +111,15 @@ def credit_settings(customer_id: uuid.UUID) -> CreditSettings:
     )
 
 
+def ensure_can_charge_rate(principal: Any, customer_id: uuid.UUID, rate: Decimal) -> None:
+    """La tasa de un cliente la decide quien configura su crédito: los demás cobran
+    con la que el cliente ya tiene."""
+    if rate != credit_settings(customer_id).rate and not principal.can(CONFIGURE_CREDIT):
+        raise PermissionDenied(
+            "No tienes permiso para cambiar la tasa del crédito: se aplica la del cliente."
+        )
+
+
 def credit_accounts() -> QuerySet[Customer]:
     """Clientes activos con el crédito activo, deban o no. Para la cartera de crédito."""
     return Customer.objects.filter(credit_enabled=True).order_by("name")

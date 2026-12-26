@@ -7,7 +7,9 @@ from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework.decorators import action
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.serializers import BaseSerializer
 
+from common.auth import principal_of
 from common.permissions import VIEW
 from common.viewsets import ResourceViewSet
 from modules.sales import services
@@ -56,6 +58,10 @@ class SaleViewSet(ResourceViewSet[Sale]):
     filterset_fields = ("state_id", "branch_id", "device_id", "customer_id", "seller_id")
     search_fields = ("folio",)
     ordering_fields = ("occurred_at", "total")
+
+    def perform_create(self, serializer: BaseSerializer[Sale]) -> None:
+        services.ensure_can_set_credit_rate(principal_of(self.request), serializer.validated_data)
+        super().perform_create(serializer)
 
     @extend_schema(request=SaleCancelSerializer, responses=SaleSerializer)
     @action(detail=True, methods=["post"])

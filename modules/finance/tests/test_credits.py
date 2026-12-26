@@ -1,6 +1,7 @@
 """Crédito a clientes: otorgarlo, abonarlo, su ticket y sus reglas."""
 
-from datetime import date, timedelta
+import uuid
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -18,6 +19,7 @@ pytestmark = pytest.mark.django_db
 
 TERM_PAYMENTS = 1
 TERM_DEADLINE = 2
+WEEKLY = 1
 BIWEEKLY = 2
 MONTHLY = 3
 CASH = 1
@@ -166,6 +168,102 @@ def test_the_credit_limit_counts_what_the_customer_already_owes(owner: Actor) ->
     assert over.status_code == 422
     assert over.data["code"] == "limite_de_credito_excedido"
     assert within.status_code == 201
+
+
+def test_the_credit_limit_counts_the_interest_of_the_new_credit(owner: Actor) -> None:
+    # Con 10 % de tasa, mil pesos son 1,100.00 de deuda: caben justos o no caben.
+    exact = _customer(owner, limit="1100")
+    short = _customer(owner, limit="1099.99")
+
+    within = _grant(owner, exact, rate="10")
+    over = _grant(owner, short, rate="10")
+
+    assert within.status_code == 201, within.data
+    assert over.status_code == 422
+    assert over.data["code"] == "limite_de_credito_excedido"
+    assert over.data["message"] == (
+        "El crédito de $1,100.00 rebasa el límite de Ana López: le quedan $1,099.99."
+    )
+    assert owner.get("/credits/", customer_id=short).data["count"] == 0
+
+
+def _holds_the_credits_lock(tenant_id: uuid.UUID) -> bool:
+    """Si esta conexión tiene tomado el candado de los créditos del negocio."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT count(*) FROM pg_locks"
+            " WHERE locktype = 'advisory' AND granted AND pid = pg_backend_pid()"
+            " AND ((classid::bigint << 32) | objid::bigint) = hashtextextended(%s, 0)",
+            [f"credito:{tenant_id}"],
+        )
+        (held,) = cursor.fetchone()
+    return bool(held)
+
+
+def test_the_credits_are_locked_before_the_limit_is_checked(
+    owner: Actor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    customer = _customer(owner, limit="5000")
+    check_limit = services._ensure_within_limit
+    locked_when_checked: list[bool] = []
+
+    def watched(*args: Any) -> None:
+        locked_when_checked.append(_holds_the_credits_lock(owner.tenant_id))
+        check_limit(*args)
+
+    monkeypatch.setattr(services, "_ensure_within_limit", watched)
+    locked_before = _holds_the_credits_lock(owner.tenant_id)
+
+    response = _grant(owner, customer)
+
+    assert response.status_code == 201, response.data
+    # Si el límite se mirara sin candado, dos créditos a la vez lo rebasarían juntos.
+    assert (locked_before, locked_when_checked) == (False, [True])
+
+
+def test_a_credit_agreed_earlier_counts_from_that_day(owner: Actor) -> None:
+    customer = uuid.UUID(_customer(owner))
+    # Casi medianoche de aquí: en UTC ya es el día siguiente, y el día que cuenta es el de aquí.
+    agreed = timezone.make_aware(datetime(2026, 1, 10, 23, 30))
+    weekly = services.CreditTerms(TERM_PAYMENTS, number_of_payments=3, frequency_id=WEEKLY)
+    same_day = services.CreditTerms(TERM_DEADLINE, deadline=date(2026, 1, 10))
+
+    with acting_as(owner.tenant_id, owner.user_id):
+        in_payments = services.grant_credit(
+            customer_id=customer,
+            amount=Decimal("300.00"),
+            concept="Venta de antes",
+            terms=weekly,
+            branch_id=owner.branch_id,
+            granted_at=agreed,
+        )
+        by_deadline = services.grant_credit(
+            customer_id=customer,
+            amount=Decimal("50.00"),
+            concept="Venta de antes",
+            terms=same_day,
+            branch_id=owner.branch_id,
+            granted_at=agreed,
+        )
+        # Sin esa fecha el crédito es de hoy, y una fecha límite pasada no vale.
+        with pytest.raises(services.InvalidTermsError):
+            services.grant_credit(
+                customer_id=customer,
+                amount=Decimal("50.00"),
+                concept="Venta de hoy",
+                terms=same_day,
+                branch_id=owner.branch_id,
+            )
+
+    credit = owner.get(f"/credits/{in_payments.id}/").data
+    assert timezone.localtime(in_payments.granted_at) == agreed
+    assert [row["due_date"] for row in credit["schedule"]] == [
+        "2026-01-17",
+        "2026-01-24",
+        "2026-01-31",
+    ]
+    assert credit["deadline"] == "2026-01-31"
+    assert by_deadline.deadline == date(2026, 1, 10)
 
 
 @pytest.mark.parametrize(

@@ -236,6 +236,14 @@ def _validated_payments(payments: list[dict[str, Any]], total: Decimal) -> tuple
     return paid, change
 
 
+def ensure_can_set_credit_rate(principal: Any, data: Mapping[str, Any]) -> None:
+    """Una venta a crédito lleva la tasa del cliente, salvo que la cambie quien puede."""
+    rate = (data.get("credit_terms") or {}).get("rate")
+    customer_id: uuid.UUID | None = data.get("customer_id")
+    if rate is not None and customer_id is not None:
+        customers.ensure_can_charge_rate(principal, customer_id, rate)
+
+
 class SaleService(BaseService[Sale]):
     model = Sale
 
@@ -321,6 +329,8 @@ class SaleService(BaseService[Sale]):
                 rate=terms.get("rate"),
                 sale_id=sale.id,
                 branch_id=branch_id,
+                # El crédito nace cuando se cobró, aunque la venta suba después.
+                granted_at=sale.occurred_at,
             )
 
         # El evento solo lleva identificadores, nunca datos de la venta ni del cliente.
