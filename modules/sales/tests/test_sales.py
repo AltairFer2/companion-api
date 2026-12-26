@@ -17,53 +17,9 @@ from modules.sales import services
 
 pytestmark = pytest.mark.django_db
 
-UNIT_PIECE = 1
 UNIT_KILOGRAM = 2
-TAX_TYPE_VAT = 1
 STATE_COMPLETED = 1
 STATE_CANCELLED = 2
-
-
-def _attach_device(actor: Actor, owner: Actor, series: str = "A") -> dict[str, Any]:
-    """Enrola un dispositivo y liga a él la sesión de `actor`."""
-    device = owner.post(
-        "/devices/",
-        {
-            "name": f"Caja {series}",
-            "branch_id": str(owner.branch_id),
-            "platform": "android",
-            "series": series,
-        },
-    ).data
-    grant = actor.post(
-        "/auth/device/", {"device_id": device["id"], "device_credential": device["credential"]}
-    )
-    assert grant.status_code == 200, grant.data
-    actor.use(grant.data)
-    return dict(device)
-
-
-def _variant(
-    owner: Actor, sku: str, price: str, *, taxed: bool = True, unit: int = UNIT_PIECE
-) -> str:
-    taxes = owner.get("/taxes/").data["results"]
-    if taxed and not taxes:
-        taxes = [
-            owner.post(
-                "/taxes/", {"name": "IVA 16 %", "tax_type_id": TAX_TYPE_VAT, "rate": "16"}
-            ).data
-        ]
-    product = owner.post(
-        "/products/",
-        {
-            "name": f"Producto {sku}",
-            "unit_id": unit,
-            "tax_ids": [taxes[0]["id"]] if taxed else [],
-            "variants": [{"sku": sku, "price": price, "cost": "10"}],
-        },
-    )
-    assert product.status_code == 201, product.data
-    return str(product.data["variants"][0]["id"])
 
 
 def _method(actor: Actor, name: str = "Efectivo") -> str:
@@ -74,13 +30,13 @@ def _method(actor: Actor, name: str = "Efectivo") -> str:
 @pytest.fixture
 def seller(owner: Actor) -> Actor:
     """El propietario, con su sesión ligada a un dispositivo enrolado."""
-    _attach_device(owner, owner)
+    testing.attach_device(owner, owner)
     return owner
 
 
 def test_a_sale_with_two_lines_and_taxes_is_recorded_whole(seller: Actor) -> None:
-    notebook = _variant(seller, "CUA", "116.00")
-    book = _variant(seller, "LIB", "50.00", taxed=False)
+    notebook = testing.create_variant(seller, "CUA", "116.00")
+    book = testing.create_variant(seller, "LIB", "50.00", taxed=False)
 
     response = seller.post(
         "/sales/",
@@ -136,7 +92,7 @@ def test_a_sale_with_two_lines_and_taxes_is_recorded_whole(seller: Actor) -> Non
 
 
 def test_the_price_comes_from_the_catalog_not_from_the_client(seller: Actor) -> None:
-    variant = _variant(seller, "CUA", "116.00")
+    variant = testing.create_variant(seller, "CUA", "116.00")
 
     sale = seller.post(
         "/sales/",
@@ -154,7 +110,7 @@ def test_the_price_comes_from_the_catalog_not_from_the_client(seller: Actor) -> 
 
 
 def test_the_sale_keeps_the_price_photo_after_the_catalog_changes(seller: Actor) -> None:
-    variant = _variant(seller, "CUA", "116.00")
+    variant = testing.create_variant(seller, "CUA", "116.00")
     sale = seller.post(
         "/sales/",
         {
@@ -172,7 +128,7 @@ def test_the_sale_keeps_the_price_photo_after_the_catalog_changes(seller: Actor)
 
 def test_taxes_are_added_when_prices_do_not_include_them(seller: Actor) -> None:
     seller.put("/properties/precios_incluyen_impuesto/", {"value": "no"})
-    variant = _variant(seller, "CUA", "100.00")
+    variant = testing.create_variant(seller, "CUA", "100.00")
 
     sale = seller.post(
         "/sales/",
@@ -186,13 +142,13 @@ def test_taxes_are_added_when_prices_do_not_include_them(seller: Actor) -> None:
 
 
 def test_folios_follow_the_series_of_each_device(seller: Actor) -> None:
-    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    variant = testing.create_variant(seller, "CUA", "10.00", taxed=False)
     body = {
         "lines": [{"variant_id": variant, "quantity": "1"}],
         "payments": [{"payment_method": _method(seller), "amount": "10.00"}],
     }
     other_register = testing.login(seller.email)
-    _attach_device(other_register, seller, "B")
+    testing.attach_device(other_register, seller, "B")
 
     folios = [
         seller.post("/sales/", body).data["folio"],
@@ -204,7 +160,7 @@ def test_folios_follow_the_series_of_each_device(seller: Actor) -> None:
 
 
 def test_resending_a_sale_does_not_duplicate_it(seller: Actor) -> None:
-    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    variant = testing.create_variant(seller, "CUA", "10.00", taxed=False)
     body = {
         "id": str(uuid.uuid7()),
         "lines": [{"variant_id": variant, "quantity": "1"}],
@@ -238,7 +194,7 @@ def test_resending_a_sale_does_not_duplicate_it(seller: Actor) -> None:
 def test_invalid_sales_are_rejected_and_nothing_is_stored(
     seller: Actor, change: dict[str, Any], code: str
 ) -> None:
-    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    variant = testing.create_variant(seller, "CUA", "10.00", taxed=False)
     method = _method(seller)
     body: dict[str, Any] = {
         "lines": [{"variant_id": variant, "quantity": "1"}],
@@ -261,7 +217,7 @@ def test_invalid_sales_are_rejected_and_nothing_is_stored(
 
 
 def test_change_is_only_given_from_cash(seller: Actor) -> None:
-    variant = _variant(seller, "CUA", "100.00", taxed=False)
+    variant = testing.create_variant(seller, "CUA", "100.00", taxed=False)
     cash, card = _method(seller), _method(seller, "Tarjeta")
     lines = [{"variant_id": variant, "quantity": "1"}]
 
@@ -287,7 +243,7 @@ def test_change_is_only_given_from_cash(seller: Actor) -> None:
 
 
 def test_products_sold_by_weight_accept_decimals(seller: Actor) -> None:
-    variant = _variant(seller, "QUESO", "187.90", taxed=False, unit=UNIT_KILOGRAM)
+    variant = testing.create_variant(seller, "QUESO", "187.90", taxed=False, unit=UNIT_KILOGRAM)
 
     sale = seller.post(
         "/sales/",
@@ -303,7 +259,7 @@ def test_products_sold_by_weight_accept_decimals(seller: Actor) -> None:
 
 
 def test_selling_needs_a_session_attached_to_a_device(owner: Actor) -> None:
-    variant = _variant(owner, "CUA", "10.00", taxed=False)
+    variant = testing.create_variant(owner, "CUA", "10.00", taxed=False)
 
     response = owner.post(
         "/sales/",
@@ -318,7 +274,7 @@ def test_selling_needs_a_session_attached_to_a_device(owner: Actor) -> None:
 
 
 def test_cancelling_changes_the_state_and_keeps_the_lines(seller: Actor) -> None:
-    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    variant = testing.create_variant(seller, "CUA", "10.00", taxed=False)
     sale = seller.post(
         "/sales/",
         {
@@ -343,7 +299,7 @@ def test_cancelling_changes_the_state_and_keeps_the_lines(seller: Actor) -> None
 
 
 def test_a_sale_cannot_be_edited_or_deleted(seller: Actor) -> None:
-    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    variant = testing.create_variant(seller, "CUA", "10.00", taxed=False)
     sale = seller.post(
         "/sales/",
         {
@@ -373,7 +329,7 @@ def test_a_sale_cannot_be_edited_or_deleted(seller: Actor) -> None:
 def test_permissions_by_role(
     seller: Actor, role: str, can_view: bool, can_sell: bool, can_cancel: bool
 ) -> None:
-    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    variant = testing.create_variant(seller, "CUA", "10.00", taxed=False)
     method = _method(seller)
     body = {
         "lines": [{"variant_id": variant, "quantity": "1"}],
@@ -381,7 +337,7 @@ def test_permissions_by_role(
     }
     existing = seller.post("/sales/", body).data
     member = testing.invite(seller, f"{uuid.uuid4().hex[:6]}@example.com", role)
-    _attach_device(member, seller, "M")
+    testing.attach_device(member, seller, "M")
 
     assert member.get("/sales/").status_code == (200 if can_view else 403)
     assert member.post("/sales/", body).status_code == (201 if can_sell else 403)
@@ -390,7 +346,7 @@ def test_permissions_by_role(
 
 
 def test_a_cashier_limited_to_a_branch_cannot_sell_in_another(seller: Actor) -> None:
-    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    variant = testing.create_variant(seller, "CUA", "10.00", taxed=False)
     north = seller.post("/branches/", {"name": "Norte", "code": "NTE", "time_zone_id": 1}).data
     roles = seller.get("/roles/").data["results"]
     cashier_role = next(role["id"] for role in roles if role["name"] == ROLE_CASHIER)
@@ -399,7 +355,7 @@ def test_a_cashier_limited_to_a_branch_cannot_sell_in_another(seller: Actor) -> 
         {"email": "norte@example.com", "role": cashier_role, "branch_id": north["id"]},
     )
     cashier = testing.login("norte@example.com")
-    _attach_device(cashier, seller, "C")
+    testing.attach_device(cashier, seller, "C")
 
     response = cashier.post(
         "/sales/",
@@ -414,7 +370,7 @@ def test_a_cashier_limited_to_a_branch_cannot_sell_in_another(seller: Actor) -> 
 
 
 def test_one_business_never_reaches_the_sales_of_another(seller: Actor, other_owner: Actor) -> None:
-    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    variant = testing.create_variant(seller, "CUA", "10.00", taxed=False)
     sale = seller.post(
         "/sales/",
         {
@@ -422,7 +378,7 @@ def test_one_business_never_reaches_the_sales_of_another(seller: Actor, other_ow
             "payments": [{"payment_method": _method(seller), "amount": "10.00"}],
         },
     ).data
-    _attach_device(other_owner, other_owner)
+    testing.attach_device(other_owner, other_owner)
 
     assert other_owner.get("/sales/").data["count"] == 0
     assert other_owner.get(f"/sales/{sale['id']}/").status_code == 404
@@ -436,7 +392,7 @@ def test_one_business_never_reaches_the_sales_of_another(seller: Actor, other_ow
         },
     )
     assert foreign_variant.status_code == 404
-    own_variant = _variant(other_owner, "PROPIO", "10.00", taxed=False)
+    own_variant = testing.create_variant(other_owner, "PROPIO", "10.00", taxed=False)
     foreign_method = other_owner.post(
         "/sales/",
         {
@@ -563,7 +519,7 @@ CREDIT_TERMS = {"term_type_id": 1, "number_of_payments": 2, "frequency_id": 1, "
 
 def test_a_sale_on_credit_grants_the_credit_to_the_customer(seller: Actor) -> None:
     customer = _credit_customer(seller)
-    notebook = _variant(seller, "CUA", "100.00")
+    notebook = testing.create_variant(seller, "CUA", "100.00")
 
     response = seller.post(
         "/sales/",
@@ -589,7 +545,7 @@ def test_a_sale_on_credit_grants_the_credit_to_the_customer(seller: Actor) -> No
 
 def test_a_sale_on_credit_needs_customer_and_terms(seller: Actor) -> None:
     customer = _credit_customer(seller)
-    notebook = _variant(seller, "CUA", "100.00")
+    notebook = testing.create_variant(seller, "CUA", "100.00")
     credit_payment = [{"payment_method": _method(seller, "Crédito"), "amount": "100.00"}]
     lines = [{"variant_id": notebook, "quantity": "1"}]
 
@@ -608,7 +564,7 @@ def test_a_sale_on_credit_needs_customer_and_terms(seller: Actor) -> None:
 
 def test_cancelling_a_sale_on_credit_cancels_its_credit(seller: Actor) -> None:
     customer = _credit_customer(seller)
-    notebook = _variant(seller, "CUA", "100.00")
+    notebook = testing.create_variant(seller, "CUA", "100.00")
     sale = seller.post(
         "/sales/",
         {
@@ -631,7 +587,7 @@ def _sale_on_credit(seller: Actor, customer: str, terms: dict[str, Any]) -> dict
     """Tres cuadernos de cien pesos: cien al contado y doscientos a crédito."""
     return {
         "customer_id": customer,
-        "lines": [{"variant_id": _variant(seller, "CUA", "100.00"), "quantity": "3"}],
+        "lines": [{"variant_id": testing.create_variant(seller, "CUA", "100.00"), "quantity": "3"}],
         "payments": [
             {"payment_method": _method(seller), "amount": "100.00"},
             {"payment_method": _method(seller, "Crédito"), "amount": "200.00"},
@@ -723,7 +679,7 @@ def test_a_sale_on_credit_over_the_limit_counts_the_interest(seller: Actor) -> N
 def test_only_who_configures_credit_changes_the_rate_of_a_sale(seller: Actor) -> None:
     customer = _credit_customer(seller, rate="5")
     cashier = testing.invite(seller, "cajero-credito@example.com", ROLE_CASHIER)
-    _attach_device(cashier, seller, "B")
+    testing.attach_device(cashier, seller, "B")
     sale = _sale_on_credit(seller, customer, CREDIT_TERMS)
     own_rate = {key: value for key, value in CREDIT_TERMS.items() if key != "rate"}
 
@@ -754,7 +710,7 @@ def test_only_who_configures_credit_changes_the_rate_of_a_sale(seller: Actor) ->
 def test_a_cashier_cannot_change_the_rate_in_a_sale_charged_offline(seller: Actor) -> None:
     customer = _credit_customer(seller, rate="5")
     cashier = testing.invite(seller, "cajero-credito@example.com", ROLE_CASHIER)
-    _attach_device(cashier, seller, "B")
+    testing.attach_device(cashier, seller, "B")
     sale = _sale_on_credit(seller, customer, CREDIT_TERMS)
     own_rate = {key: value for key, value in CREDIT_TERMS.items() if key != "rate"}
 
@@ -777,8 +733,8 @@ def test_a_vip_customer_gets_its_discount_on_lines_without_one(seller: Actor) ->
     customer = seller.post(
         "/customers/", {"name": "Marta VIP", "is_vip": True, "discount_rate": "10"}
     ).data
-    notebook = _variant(seller, "CUA", "100.00", taxed=False)
-    book = _variant(seller, "LIB", "50.00", taxed=False)
+    notebook = testing.create_variant(seller, "CUA", "100.00", taxed=False)
+    book = testing.create_variant(seller, "LIB", "50.00", taxed=False)
 
     response = seller.post(
         "/sales/",
@@ -800,7 +756,7 @@ def test_a_vip_customer_gets_its_discount_on_lines_without_one(seller: Actor) ->
 
 def test_a_customer_without_vip_pays_full_price(seller: Actor) -> None:
     customer = seller.post("/customers/", {"name": "Sin VIP"}).data
-    notebook = _variant(seller, "CUA", "100.00", taxed=False)
+    notebook = testing.create_variant(seller, "CUA", "100.00", taxed=False)
 
     response = seller.post(
         "/sales/",
@@ -817,7 +773,7 @@ def test_a_customer_without_vip_pays_full_price(seller: Actor) -> None:
 
 def test_the_customer_summary_splits_cash_and_credit(seller: Actor) -> None:
     customer = _credit_customer(seller)
-    notebook = _variant(seller, "CUA", "100.00", taxed=False)
+    notebook = testing.create_variant(seller, "CUA", "100.00", taxed=False)
     seller.post(
         "/sales/",
         {
@@ -906,8 +862,8 @@ def _stored_sales(tenant_id: uuid.UUID) -> tuple[int, int]:
 
 
 def test_a_sale_charged_offline_is_recorded_whole_with_its_folio(seller: Actor) -> None:
-    notebook = _variant(seller, "CUA", "116.00")
-    book = _variant(seller, "LIB", "50.00", taxed=False)
+    notebook = testing.create_variant(seller, "CUA", "116.00")
+    book = testing.create_variant(seller, "LIB", "50.00", taxed=False)
     cash, card = _method(seller), _method(seller, "Tarjeta")
     operation = _sale_operation(
         {
@@ -955,7 +911,7 @@ def test_a_sale_charged_offline_is_recorded_whole_with_its_folio(seller: Actor) 
 
 
 def test_resending_a_sale_charged_offline_does_not_duplicate_it(seller: Actor) -> None:
-    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    variant = testing.create_variant(seller, "CUA", "10.00", taxed=False)
     operation = _sale_operation(
         {
             "expected_total": "10.00",
@@ -977,7 +933,7 @@ def test_resending_a_sale_charged_offline_does_not_duplicate_it(seller: Actor) -
 
 
 def test_a_sale_charged_offline_needs_a_device(owner: Actor) -> None:
-    variant = _variant(owner, "CUA", "10.00", taxed=False)
+    variant = testing.create_variant(owner, "CUA", "10.00", taxed=False)
     operation = _sale_operation(
         {
             "lines": [{"variant_id": variant, "quantity": "1", "unit_price": "10.00"}],
@@ -992,10 +948,10 @@ def test_a_sale_charged_offline_needs_a_device(owner: Actor) -> None:
 
 
 def test_a_sale_charged_offline_needs_the_permission_to_sell(seller: Actor) -> None:
-    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    variant = testing.create_variant(seller, "CUA", "10.00", taxed=False)
     method = _method(seller)
     viewer = testing.invite(seller, "consulta-venta@example.com", ROLE_VIEWER)
-    _attach_device(viewer, seller, "V")
+    testing.attach_device(viewer, seller, "V")
 
     result = _upload(
         viewer,
@@ -1012,7 +968,7 @@ def test_a_sale_charged_offline_needs_the_permission_to_sell(seller: Actor) -> N
 
 
 def test_a_cashier_cannot_upload_a_sale_of_another_branch(seller: Actor) -> None:
-    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    variant = testing.create_variant(seller, "CUA", "10.00", taxed=False)
     north = seller.post("/branches/", {"name": "Norte", "code": "NTE", "time_zone_id": 1}).data
     roles = seller.get("/roles/").data["results"]
     cashier_role = next(role["id"] for role in roles if role["name"] == ROLE_CASHIER)
@@ -1021,7 +977,7 @@ def test_a_cashier_cannot_upload_a_sale_of_another_branch(seller: Actor) -> None
         {"email": "norte-venta@example.com", "role": cashier_role, "branch_id": north["id"]},
     )
     cashier = testing.login("norte-venta@example.com")
-    _attach_device(cashier, seller, "C")
+    testing.attach_device(cashier, seller, "C")
 
     result = _upload(
         cashier,
@@ -1040,7 +996,7 @@ def test_a_cashier_cannot_upload_a_sale_of_another_branch(seller: Actor) -> None
 def test_a_sale_charged_offline_never_reaches_another_business(
     seller: Actor, other_owner: Actor
 ) -> None:
-    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    variant = testing.create_variant(seller, "CUA", "10.00", taxed=False)
     customer = seller.post("/customers/", {"name": "Cliente ajeno"}).data
     accepted = _sale_operation(
         {
@@ -1049,8 +1005,8 @@ def test_a_sale_charged_offline_never_reaches_another_business(
         }
     )
     assert _upload(seller, accepted)["status"] == "accepted"
-    _attach_device(other_owner, other_owner)
-    own_variant = _variant(other_owner, "PROPIO", "10.00", taxed=False)
+    testing.attach_device(other_owner, other_owner)
+    own_variant = testing.create_variant(other_owner, "PROPIO", "10.00", taxed=False)
     own_line = {"variant_id": own_variant, "quantity": "1", "unit_price": "10.00"}
     own_payment = {"payment_method": _method(other_owner), "amount": "10.00"}
 
@@ -1085,8 +1041,8 @@ def test_a_sale_charged_offline_never_reaches_another_business(
 
 
 def test_a_sale_charged_offline_keeps_the_price_the_device_charged(seller: Actor) -> None:
-    notebook = _variant(seller, "CUA", "116.00")
-    book = _variant(seller, "LIB", "50.00", taxed=False)
+    notebook = testing.create_variant(seller, "CUA", "116.00")
+    book = testing.create_variant(seller, "LIB", "50.00", taxed=False)
     # El catálogo cambió después del cobro: uno subió y el otro bajó.
     seller.patch(f"/variants/{notebook}/", {"price": "232.00"})
     seller.patch(f"/variants/{book}/", {"price": "40.00"})
@@ -1114,8 +1070,8 @@ def test_a_sale_charged_offline_keeps_the_price_the_device_charged(seller: Actor
 
 
 def test_a_line_without_the_device_price_takes_the_one_in_the_catalog(seller: Actor) -> None:
-    notebook = _variant(seller, "CUA", "100.00", taxed=False)
-    book = _variant(seller, "LIB", "50.00", taxed=False)
+    notebook = testing.create_variant(seller, "CUA", "100.00", taxed=False)
+    book = testing.create_variant(seller, "LIB", "50.00", taxed=False)
     seller.patch(f"/variants/{notebook}/", {"price": "120.00"})
     seller.patch(f"/variants/{book}/", {"price": "60.00"})
     operation = _sale_operation(
@@ -1141,7 +1097,7 @@ def test_the_discount_the_device_applied_stands_after_the_customer_changes(
     customer = seller.post(
         "/customers/", {"name": "Marta VIP", "is_vip": True, "discount_rate": "10"}
     ).data
-    variant = _variant(seller, "CUA", "100.00", taxed=False)
+    variant = testing.create_variant(seller, "CUA", "100.00", taxed=False)
     seller.patch(f"/customers/{customer['id']}/", {"discount_rate": "20"})
     operation = _sale_operation(
         {
@@ -1167,7 +1123,7 @@ def test_the_discount_the_device_applied_stands_after_the_customer_changes(
 
 def test_a_sale_charged_offline_is_rejected_when_its_tax_changed(seller: Actor) -> None:
     seller.put("/properties/precios_incluyen_impuesto/", {"value": "no"})
-    variant = _variant(seller, "CUA", "100.00")
+    variant = testing.create_variant(seller, "CUA", "100.00")
     # El dispositivo cobró 116.00 con el IVA de 16 %; la tasa cambió antes de subir.
     (tax,) = seller.get("/taxes/").data["results"]
     assert seller.patch(f"/taxes/{tax['id']}/", {"rate": "8"}).status_code == 200
@@ -1190,7 +1146,7 @@ def test_a_sale_charged_offline_is_rejected_when_its_tax_changed(seller: Actor) 
 
 
 def test_a_sale_is_never_recorded_with_another_total_in_silence(seller: Actor) -> None:
-    variant = _variant(seller, "CUA", "100.00", taxed=False)
+    variant = testing.create_variant(seller, "CUA", "100.00", taxed=False)
     seller.patch(f"/variants/{variant}/", {"price": "120.00"})
     # Sin el precio del dispositivo se toma el del catálogo, y el efectivo alcanzaría.
     operation = _sale_operation(
@@ -1208,7 +1164,7 @@ def test_a_sale_is_never_recorded_with_another_total_in_silence(seller: Actor) -
 
 
 def test_a_total_that_differs_is_reported_before_the_payments(seller: Actor) -> None:
-    variant = _variant(seller, "CUA", "100.00", taxed=False)
+    variant = testing.create_variant(seller, "CUA", "100.00", taxed=False)
     seller.patch(f"/variants/{variant}/", {"price": "120.00"})
     operation = _sale_operation(
         {
@@ -1224,7 +1180,7 @@ def test_a_total_that_differs_is_reported_before_the_payments(seller: Actor) -> 
 
 
 def test_a_direct_sale_never_takes_the_price_the_client_sends(seller: Actor) -> None:
-    variant = _variant(seller, "CUA", "100.00", taxed=False)
+    variant = testing.create_variant(seller, "CUA", "100.00", taxed=False)
     seller.patch(f"/variants/{variant}/", {"price": "120.00"})
     lines = [{"variant_id": variant, "quantity": "1", "unit_price": "100.00"}]
     cash = {"payment_method": _method(seller), "amount": "200.00"}
@@ -1258,7 +1214,7 @@ def test_a_direct_sale_never_takes_the_price_the_client_sends(seller: Actor) -> 
     ],
 )
 def test_the_amounts_of_the_device_are_validated(seller: Actor, change: dict[str, Any]) -> None:
-    variant = _variant(seller, "CUA", "10.00", taxed=False)
+    variant = testing.create_variant(seller, "CUA", "10.00", taxed=False)
     payload: dict[str, Any] = {
         "lines": [{"variant_id": variant, "quantity": "1", "unit_price": "10.00"}],
         "payments": [{"payment_method": _method(seller), "amount": "10.00"}],

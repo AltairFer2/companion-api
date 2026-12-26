@@ -11,13 +11,14 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from django.db import connection, transaction
+from django.db import transaction
 from django.db.models import Count, Max, Sum
 from django.utils import timezone
 
 from common import events, tenancy
 from common.constants import ORIGIN_SYNC
 from common.errors import DomainError
+from common.locks import lock_for_transaction
 from common.services import BaseService
 from modules.catalog import services as catalog
 from modules.customers import services as customers
@@ -126,8 +127,7 @@ def _next_folio(device_id: uuid.UUID) -> tuple[int, str]:
     El candado dura lo que la transacción: dos ventas simultáneas del mismo
     dispositivo no pueden tomar el mismo consecutivo.
     """
-    with connection.cursor() as cursor:
-        cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [str(device_id)])
+    lock_for_transaction(str(device_id))
     last = (
         Sale.all_objects.filter(device_id=device_id)
         .order_by("-sequence")

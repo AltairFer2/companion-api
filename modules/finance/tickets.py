@@ -15,6 +15,7 @@ from typing import Any
 from django.utils import timezone
 
 from common import catalogs, tenancy
+from common.formatting import DATE_FORMAT, local_date_time, money
 from modules.customers import services as customers
 from modules.finance.models import (
     CREDIT_CANCELLED,
@@ -26,8 +27,6 @@ from modules.finance.models import (
 from modules.finance.services import ZERO, balance
 from modules.org import services as org
 
-DATE_FORMAT = "%d/%m/%Y"
-DATE_TIME_FORMAT = "%d/%m/%Y %H:%M"
 FREQUENCY_NAMES = {1: "semanales", 2: "quincenales", 3: "mensuales"}
 
 SCHEDULE_PAID = "pagado"
@@ -80,10 +79,6 @@ class CreditTicket:
         return asdict(self)
 
 
-def _money(value: Decimal) -> str:
-    return f"${value:,.2f}"
-
-
 def _terms(credit: Credit) -> str:
     deadline = credit.deadline.strftime(DATE_FORMAT)
     if credit.term_type_id == TERM_DEADLINE:
@@ -130,7 +125,7 @@ def _payment_lines(credit: Credit) -> list[PaymentLine]:
     return [
         PaymentLine(
             number=payment.sequence,
-            occurred_at=timezone.localtime(payment.occurred_at).strftime(DATE_TIME_FORMAT),
+            occurred_at=local_date_time(payment.occurred_at),
             payment_type=types[payment.payment_type_id]["name"],
             amount=payment.amount,
             new_balance=payment.new_balance,
@@ -157,7 +152,7 @@ def build_ticket(credit: Credit, payment: CreditPayment | None = None) -> Credit
         folio=credit.folio,
         customer=customers.customer_names([credit.customer_id]).get(credit.customer_id, ""),
         concept=credit.concept,
-        granted_at=timezone.localtime(credit.granted_at).strftime(DATE_TIME_FORMAT),
+        granted_at=local_date_time(credit.granted_at),
         amount=credit.amount,
         rate=credit.rate,
         interest=credit.interest,
@@ -180,7 +175,7 @@ def render_text(ticket: CreditTicket) -> str:
     if ticket.highlighted_payment:
         payment = ticket.highlighted_payment
         lines += [
-            f"Abono #{payment.number}: *{_money(payment.amount)}* ({payment.payment_type})",
+            f"Abono #{payment.number}: *{money(payment.amount)}* ({payment.payment_type})",
             f"Fecha: {payment.occurred_at}",
             "",
         ]
@@ -189,34 +184,34 @@ def render_text(ticket: CreditTicket) -> str:
         f"Concepto: {ticket.concept}",
         f"Otorgado: {ticket.granted_at}",
         "",
-        f"Importe: {_money(ticket.amount)}",
+        f"Importe: {money(ticket.amount)}",
     ]
     if ticket.rate > ZERO:
-        lines.append(f"Tasa fija: {ticket.rate.normalize():f} % = {_money(ticket.interest)}")
+        lines.append(f"Tasa fija: {ticket.rate.normalize():f} % = {money(ticket.interest)}")
     else:
         lines.append("Sin tasa: no se cobra interés")
     lines += [
-        f"*Total a pagar: {_money(ticket.total)}*",
+        f"*Total a pagar: {money(ticket.total)}*",
         f"Plazo: {ticket.terms}",
         "",
     ]
     if ticket.payments:
         lines.append("Abonos:")
         lines += [
-            f"  {line.number}. {line.occurred_at} · {line.payment_type} · {_money(line.amount)}"
-            f" → saldo {_money(line.new_balance)}"
+            f"  {line.number}. {line.occurred_at} · {line.payment_type} · {money(line.amount)}"
+            f" → saldo {money(line.new_balance)}"
             for line in ticket.payments
         ]
         lines.append("")
     lines += [
-        f"Total abonado: {_money(ticket.paid)}",
-        f"*Saldo: {_money(ticket.balance)}*",
+        f"Total abonado: {money(ticket.paid)}",
+        f"*Saldo: {money(ticket.balance)}*",
         f"Estado: {ticket.status}",
     ]
     if len(ticket.schedule) > 1:
         lines += ["", "Calendario:"]
         lines += [
-            f"  {line.number}. {line.due_date.strftime(DATE_FORMAT)} · {_money(line.amount)}"
+            f"  {line.number}. {line.due_date.strftime(DATE_FORMAT)} · {money(line.amount)}"
             f" · {line.status}"
             for line in ticket.schedule
         ]
@@ -224,7 +219,7 @@ def render_text(ticket: CreditTicket) -> str:
         missing = ticket.next_payment.amount - ticket.next_payment.covered
         lines += [
             "",
-            f"Próximo pago: {_money(missing)} a más tardar el "
+            f"Próximo pago: {money(missing)} a más tardar el "
             f"{ticket.next_payment.due_date.strftime(DATE_FORMAT)}",
         ]
     return "\n".join(lines)

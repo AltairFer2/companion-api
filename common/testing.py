@@ -21,6 +21,8 @@ from common.constants import ORIGIN_SYSTEM
 API = "/api/v1"
 GOOGLE_PROVIDER = "google.com"
 BUSINESS_TYPE_STATIONERY = 1
+UNIT_PIECE = 1
+TAX_TYPE_VAT = 1
 # El origen de la app en el navegador, el único permitido durante las pruebas.
 APP_ORIGIN = "http://localhost:8081"
 COOKIE_SESSION_HEADERS = {"X-Session-Transport": "cookie", "Origin": APP_ORIGIN}
@@ -176,6 +178,49 @@ def invite(owner: Actor, email: str, role_name: str) -> Actor:
     response = owner.post("/invitations/", {"email": email, "role": role_id})
     assert response.status_code == 201, response.data
     return login(email, tenant_id=str(owner.tenant_id))
+
+
+def attach_device(actor: Actor, owner: Actor, series: str = "A") -> dict[str, Any]:
+    """Enrola un dispositivo y liga a él la sesión de `actor`."""
+    device = owner.post(
+        "/devices/",
+        {
+            "name": f"Caja {series}",
+            "branch_id": str(owner.branch_id),
+            "platform": "android",
+            "series": series,
+        },
+    ).data
+    grant = actor.post(
+        "/auth/device/", {"device_id": device["id"], "device_credential": device["credential"]}
+    )
+    assert grant.status_code == 200, grant.data
+    actor.use(grant.data)
+    return dict(device)
+
+
+def create_variant(
+    owner: Actor, sku: str, price: str, *, taxed: bool = True, unit: int = UNIT_PIECE
+) -> str:
+    """Da de alta un producto con una sola variante, listo para venderse."""
+    taxes = owner.get("/taxes/").data["results"]
+    if taxed and not taxes:
+        taxes = [
+            owner.post(
+                "/taxes/", {"name": "IVA 16 %", "tax_type_id": TAX_TYPE_VAT, "rate": "16"}
+            ).data
+        ]
+    product = owner.post(
+        "/products/",
+        {
+            "name": f"Producto {sku}",
+            "unit_id": unit,
+            "tax_ids": [taxes[0]["id"]] if taxed else [],
+            "variants": [{"sku": sku, "price": price, "cost": "10"}],
+        },
+    )
+    assert product.status_code == 201, product.data
+    return str(product.data["variants"][0]["id"])
 
 
 @contextmanager

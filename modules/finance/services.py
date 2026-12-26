@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 from typing import Any
 
-from django.db import connection, transaction
+from django.db import transaction
 from django.db.models import (
     Case,
     Count,
@@ -33,6 +33,7 @@ from django.utils import timezone
 
 from common import catalogs, events, tenancy
 from common.errors import DomainError
+from common.locks import lock_for_transaction
 from common.services import BaseService
 from modules.customers import services as customers
 from modules.finance.models import (
@@ -292,11 +293,7 @@ def _lock_credits() -> None:
     """Los créditos del negocio se otorgan de uno en uno: así dos a la vez no
     rebasan juntos el límite del cliente ni toman el mismo folio. El candado dura
     lo que la transacción."""
-    with connection.cursor() as cursor:
-        cursor.execute(
-            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-            [f"credito:{tenancy.current_tenant_id()}"],
-        )
+    lock_for_transaction(f"credito:{tenancy.current_tenant_id()}")
 
 
 def _next_folio() -> tuple[int, str]:
