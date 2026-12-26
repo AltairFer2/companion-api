@@ -354,12 +354,15 @@ def _accept_pending_invitations(user: User, email: str) -> None:
 
 
 def _register_business(user: User, registration: BusinessRegistration) -> Membership:
-    """Registrar un negocio lo crea con su catálogo y sus formas de pago iniciales.
+    """Registrar un negocio lo crea con su catálogo, sus formas de pago y su plantilla
+    de ticket iniciales.
 
     Quien lo registra queda como propietario. Una persona puede registrar varios
     negocios: cada uno es independiente y entra a ellos eligiendo con cuál trabajar.
     """
     # `sales` usa `iam` para los dispositivos: importarlo arriba cerraría el ciclo.
+    # Lo mismo `messaging`, que lee las ventas.
+    from modules.messaging import services as messaging
     from modules.sales import services as sales
 
     org.create_business(
@@ -369,6 +372,7 @@ def _register_business(user: User, registration: BusinessRegistration) -> Member
     )
     catalog.prepare_new_business(registration.business_type_id)
     sales.ensure_default_payment_methods()
+    messaging.default_template()
     roles = sync_system_roles()
     return _grant_membership(user, roles[ROLE_OWNER], is_owner=True)
 

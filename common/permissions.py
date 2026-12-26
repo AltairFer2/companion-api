@@ -124,7 +124,8 @@ class HasModulePermission(BasePermission):
 
     La vista declara `permission_module` y `permission_resource`. Las acciones
     propias (por ejemplo `cancel`) declaran su acción de permiso en
-    `permission_actions`. Una vista que no declara nada queda cerrada.
+    `permission_actions`; si es de otro recurso del módulo, como `recurso.accion`.
+    Una vista que no declara nada queda cerrada.
     """
 
     def has_permission(self, request: Request, view: Any) -> bool:
@@ -139,4 +140,5 @@ class HasModulePermission(BasePermission):
         action = actions.get(getattr(view, "action", None) or "")
         if action is None:
             return False
-        return principal.can(f"{module}.{resource}.{action}")
+        permission = action if "." in action else f"{resource}.{action}"
+        return principal.can(f"{module}.{permission}")

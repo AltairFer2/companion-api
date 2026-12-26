@@ -3373,6 +3373,226 @@ paths:
               schema:
                 $ref: '#/components/schemas/Tax'
           description: ''
+  /api/v1/ticket-deliveries/:
+    get:
+      operationId: ticket_deliveries_list
+      description: Envíos de tickets. Crear uno es reenviar a mano el ticket de una
+        venta.
+      parameters:
+      - in: query
+        name: branch_id
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: is_manual
+        schema:
+          type: boolean
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      - in: query
+        name: sale_id
+        schema:
+          type: string
+          format: uuid
+      - name: search
+        required: false
+        in: query
+        description: Un término de búsqueda.
+        schema:
+          type: string
+      - in: query
+        name: state_id
+        schema:
+          type: integer
+      tags:
+      - ticket-deliveries
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedTicketDeliveryList'
+          description: ''
+    post:
+      operationId: ticket_deliveries_create
+      description: Envíos de tickets. Crear uno es reenviar a mano el ticket de una
+        venta.
+      tags:
+      - ticket-deliveries
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketDeliveryRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketDelivery'
+          description: ''
+  /api/v1/ticket-deliveries/{id}/:
+    get:
+      operationId: ticket_deliveries_retrieve
+      description: Envíos de tickets. Crear uno es reenviar a mano el ticket de una
+        venta.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este ticket delivery.
+        required: true
+      tags:
+      - ticket-deliveries
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketDelivery'
+          description: ''
+  /api/v1/ticket-previews/:
+    post:
+      operationId: ticket_previews_create
+      description: |-
+        Cómo quedaría el ticket con los textos enviados. Lo que no se mande sale
+        de la plantilla guardada.
+      tags:
+      - ticket-previews
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketPreviewRequestRequest'
+        required: true
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketPreview'
+          description: ''
+  /api/v1/ticket-templates/:
+    get:
+      operationId: ticket_templates_list
+      description: La plantilla del ticket del negocio. Se edita; no se agrega ni
+        se inactiva.
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: Un término de búsqueda.
+        schema:
+          type: string
+      tags:
+      - ticket-templates
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedTicketTemplateList'
+          description: ''
+  /api/v1/ticket-templates/{id}/:
+    get:
+      operationId: ticket_templates_retrieve
+      description: La plantilla del ticket del negocio. Se edita; no se agrega ni
+        se inactiva.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este ticket template.
+        required: true
+      tags:
+      - ticket-templates
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketTemplate'
+          description: ''
+    patch:
+      operationId: ticket_templates_partial_update
+      description: La plantilla del ticket del negocio. Se edita; no se agrega ni
+        se inactiva.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: Un Cadena UUID que identifique este ticket template.
+        required: true
+      tags:
+      - ticket-templates
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedTicketTemplateRequest'
+      security:
+      - tokenMitsu: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketTemplate'
+          description: ''
   /api/v1/variants/:
     get:
       operationId: variants_list
@@ -5246,6 +5466,52 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Tax'
+    PaginatedTicketDeliveryList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/TicketDelivery'
+    PaginatedTicketTemplateList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/TicketTemplate'
     PaginatedVariantList:
       type: object
       required:
@@ -5662,6 +5928,40 @@ components:
           pattern: ^-?\d{0,3}(?:\.\d{0,4})?$
         is_default:
           type: boolean
+    PatchedTicketTemplateRequest:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        header:
+          type: string
+          nullable: true
+          maxLength: 500
+        body:
+          type: string
+          minLength: 1
+          description: 'Variables: `{{negocio}}`, `{{sucursal}}`, `{{cliente}}`, `{{folio}}`,
+            `{{fecha}}`, `{{items}}`, `{{total}}`'
+          maxLength: 2000
+        footer:
+          type: string
+          nullable: true
+          maxLength: 500
     PatchedVariantRequest:
       type: object
       description: Variante con los datos de su producto, para buscar qué vender.
@@ -6840,6 +7140,184 @@ components:
       - name
       - rate
       - tax_type_id
+    TicketDelivery:
+      type: object
+      description: Envío de un ticket. Nunca trae el teléfono ni el texto que se mandó.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        is_active:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        sale_id:
+          type: string
+          format: uuid
+        branch_id:
+          type: string
+          format: uuid
+          readOnly: true
+        state_id:
+          type: integer
+          readOnly: true
+        omission_reason_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        is_manual:
+          type: boolean
+          readOnly: true
+        is_simulated:
+          type: boolean
+          readOnly: true
+        attempts:
+          type: integer
+          readOnly: true
+        next_attempt_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        sent_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        template_version:
+          type: integer
+          readOnly: true
+          nullable: true
+        last_error:
+          type: string
+          readOnly: true
+          nullable: true
+      required:
+      - attempts
+      - branch_id
+      - created_at
+      - is_active
+      - is_manual
+      - is_simulated
+      - last_error
+      - next_attempt_at
+      - omission_reason_id
+      - sale_id
+      - sent_at
+      - state_id
+      - template_version
+      - updated_at
+    TicketDeliveryRequest:
+      type: object
+      description: Envío de un ticket. Nunca trae el teléfono ni el texto que se mandó.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        sale_id:
+          type: string
+          format: uuid
+      required:
+      - sale_id
+    TicketPreview:
+      type: object
+      properties:
+        text:
+          type: string
+          description: El ticket de una venta de ejemplo.
+      required:
+      - text
+    TicketPreviewRequestRequest:
+      type: object
+      description: Los textos que se están editando. Lo que no se mande sale de la
+        plantilla guardada.
+      properties:
+        header:
+          type: string
+          nullable: true
+          maxLength: 500
+        body:
+          type: string
+          minLength: 1
+          description: 'Variables: `{{negocio}}`, `{{sucursal}}`, `{{cliente}}`, `{{folio}}`,
+            `{{fecha}}`, `{{items}}`, `{{total}}`'
+          maxLength: 2000
+        footer:
+          type: string
+          nullable: true
+          maxLength: 500
+      required:
+      - body
+    TicketTemplate:
+      type: object
+      description: |-
+        Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+
+        - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+          conexión) y no se puede cambiar después.
+        - `version` se envía al editar para detectar que otra persona cambió el
+          registro antes.
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        is_active:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        name:
+          type: string
+          maxLength: 80
+        header:
+          type: string
+          nullable: true
+          maxLength: 500
+        body:
+          type: string
+          description: 'Variables: `{{negocio}}`, `{{sucursal}}`, `{{cliente}}`, `{{folio}}`,
+            `{{fecha}}`, `{{items}}`, `{{total}}`'
+          maxLength: 2000
+        footer:
+          type: string
+          nullable: true
+          maxLength: 500
+        template_version:
+          type: integer
+          readOnly: true
+        is_default:
+          type: boolean
+          readOnly: true
+      required:
+      - body
+      - created_at
+      - is_active
+      - is_default
+      - name
+      - template_version
+      - updated_at
     UploadOperationActionEnum:
       enum:
       - create

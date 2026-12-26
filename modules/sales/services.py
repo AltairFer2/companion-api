@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from common import events, tenancy
 from common.constants import ORIGIN_SYNC
-from common.errors import DomainError
+from common.errors import DomainError, NotFoundError
 from common.locks import lock_for_transaction
 from common.services import BaseService
 from modules.catalog import services as catalog
@@ -352,6 +352,49 @@ class SaleService(BaseService[Sale]):
                 "cancellation_reason": reason,
             },
         )
+
+
+# --- Ticket de la venta ---------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class TicketLine:
+    description: str
+    quantity: Decimal
+    total: Decimal
+
+
+@dataclass(frozen=True)
+class SaleTicket:
+    """Lo que otro módulo necesita saber de una venta para mandar su ticket."""
+
+    sale_id: uuid.UUID
+    branch_id: uuid.UUID
+    customer_id: uuid.UUID | None
+    folio: str
+    occurred_at: datetime
+    total: Decimal
+    is_cancelled: bool
+    lines: tuple[TicketLine, ...]
+
+
+def sale_ticket(sale_id: uuid.UUID) -> SaleTicket:
+    """Datos del ticket de una venta del negocio de la transacción."""
+    sale: Sale | None = Sale.all_objects.filter(pk=sale_id).first()
+    if sale is None:
+        raise NotFoundError("La venta no existe.")
+    return SaleTicket(
+        sale_id=sale.id,
+        branch_id=sale.branch_id,
+        customer_id=sale.customer_id,
+        folio=sale.folio,
+        occurred_at=sale.occurred_at,
+        total=sale.total,
+        is_cancelled=sale.state_id == SALE_CANCELLED,
+        lines=tuple(
+            TicketLine(line.description, line.quantity, line.total) for line in sale.lines.all()
+        ),
+    )
 
 
 # --- Consumo del cliente ------------------------------------------------------------

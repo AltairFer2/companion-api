@@ -216,15 +216,20 @@ CELERY_BEAT_SCHEDULE = {
         "task": "common.tasks.rotate_keys_if_due",
         "schedule": 24 * 60 * 60,
     },
-    # Retoma lo que se guardó sin poder publicarse o quedó a medias.
+    # Retoman lo que se guardó sin poder publicarse o quedó a medias.
     "barrer-eventos-pendientes": {
         "task": "common.tasks.sweep_pending_events",
+        "schedule": SWEEP_SECONDS,
+    },
+    "barrer-tickets-pendientes": {
+        "task": "modules.messaging.tasks.sweep_pending_tickets",
         "schedule": SWEEP_SECONDS,
     },
 }
 
 # --- Tickets por WhatsApp ----------------------------------------------------
 
+# Con qué se mandan. "logging" no manda nada: deja el envío como simulado.
 WHATSAPP_GATEWAY = env.read("COMPANION_WHATSAPP_GATEWAY", "logging")
 
 # --- Mitsu Asistente (todavía sin instancias por entorno) ---------------------

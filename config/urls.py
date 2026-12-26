@@ -15,6 +15,7 @@ from modules.catalog import viewsets as catalog
 from modules.customers import viewsets as customers
 from modules.finance import viewsets as finance
 from modules.iam import viewsets as iam
+from modules.messaging import viewsets as messaging
 from modules.org import images as org_images
 from modules.org import viewsets as org
 from modules.sales import viewsets as sales
@@ -50,6 +51,10 @@ VIEWSETS: tuple[tuple[str, type[ViewSetMixin], str], ...] = (
     # Finanzas
     ("credit-accounts", finance.CreditAccountViewSet, "credit-account"),
     ("credits", finance.CreditViewSet, "credit"),
+    # Tickets por WhatsApp
+    ("ticket-templates", messaging.TicketTemplateViewSet, "ticket-template"),
+    ("ticket-previews", messaging.TicketPreviewViewSet, "ticket-preview"),
+    ("ticket-deliveries", messaging.TicketDeliveryViewSet, "ticket-delivery"),
     # Sincronización sin conexión
     ("sync", sync.SyncViewSet, "sync"),
 )

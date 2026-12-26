@@ -3,7 +3,7 @@
 import contextlib
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
@@ -63,6 +63,23 @@ def ensure_customer(customer_id: uuid.UUID) -> None:
 
 def customer_names(customer_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
     return dict(Customer.all_objects.filter(pk__in=customer_ids).values_list("id", "name"))
+
+
+@dataclass(frozen=True)
+class WhatsAppContact:
+    """A quién se le manda un ticket. El teléfono no aparece al imprimirlo."""
+
+    name: str
+    accepts: bool
+    phone: str | None = field(repr=False)
+
+
+def whatsapp_contact(customer_id: uuid.UUID) -> WhatsAppContact:
+    """Teléfono y consentimiento vigentes del cliente del negocio de la transacción."""
+    customer: Customer | None = Customer.all_objects.filter(pk=customer_id).first()
+    if customer is None:
+        raise NotFoundError("El cliente no existe.")
+    return WhatsAppContact(customer.name, customer.accepts_whatsapp, customer.phone)
 
 
 @dataclass(frozen=True)

@@ -12,8 +12,23 @@ from django.db import connection
 
 from common.constants import ACTION_IDS, MODULE_IDS, ORIGIN_IDS, PLATFORM_IDS
 from common.events import EVENT_TYPE_IDS
+from modules.messaging import models as messaging
 
 pytestmark = pytest.mark.django_db
+
+DELIVERY_STATE_IDS = {
+    "pendiente": messaging.DELIVERY_PENDING,
+    "enviado": messaging.DELIVERY_SENT,
+    "fallido": messaging.DELIVERY_FAILED,
+    "omitido": messaging.DELIVERY_OMITTED,
+}
+OMISSION_REASON_IDS = {
+    "sin_telefono": messaging.OMITTED_NO_PHONE,
+    "sin_consentimiento": messaging.OMITTED_NO_CONSENT,
+    "venta_cancelada": messaging.OMITTED_CANCELLED_SALE,
+    "venta_tardia": messaging.OMITTED_LATE_SALE,
+    "limite_diario": messaging.OMITTED_DAILY_LIMIT,
+}
 
 SCHEMAS = ("sis", "cat", "ope", "aud")
 AUDIT_COLUMNS = {"version", "creado_por", "creado_en", "actualizado_por", "actualizado_en"}
@@ -269,6 +284,8 @@ def test_no_model_is_managed_by_django() -> None:
         ("plataforma", PLATFORM_IDS),
         ("origen_operacion", ORIGIN_IDS),
         ("tipo_evento", EVENT_TYPE_IDS),
+        ("estado_envio", DELIVERY_STATE_IDS),
+        ("motivo_omision", OMISSION_REASON_IDS),
     ],
 )
 def test_constants_match_the_catalogs(table: str, expected: dict[str, int]) -> None:
