@@ -1238,9 +1238,15 @@ Es la lista que enlaza el tablero de companion-app. Agrupa por tema lo que sigue
 - Condiciona: cifrar la base en el navegador. Mientras no se decida, esa base queda en claro. No condiciona Android.
 - Aparte, no se analizó el caso de dos pestañas del navegador sobre la misma base. No se demostró ningún efecto. Queda anotado para cuando se habilite la venta sin conexión en el navegador.
 
+## Escritorio de Windows (2026-12-26)
+
+El escritorio usa el mismo motor web que el navegador ([ADR 0006](0006-powersync-en-tauri.md)). Su base queda en claro en `%LOCALAPPDATA%\<identificador>\EBWebView`: se comprobó que se leen textos del catálogo en sus archivos. Le aplica la misma decisión abierta de la web, la opción A o la B; no se probó cifrarla.
+
+Dos ventanas del programa sobre la misma base, cada una con su propia conexión (`enableMultiTabs: false`), escribieron a la vez 200 filas cada una: quedaron las 400 y la base íntegra. Eso solo vale para el escritorio y para esa opción; las dos pestañas del navegador siguen sin analizarse.
+
 ## Pendiente
 
-- Decisión del propietario sobre la web (A o B).
+- Decisión del propietario sobre la web y el escritorio (A o B).
 - Las decisiones de Android en «Propuesta». Dos siguen como propuestas: qué ofrecer cuando falta la llave y cuándo activar el cifrado en la instalación principal. Las otras dos, qué hacer con la base en claro que tiene cambios sin subir al cerrar sesión y el cierre forzado de la sesión, quedaron decididas el 2026-12-24 («Decisión sobre la base en claro con pendientes»). Falta implementarlas y probarlas en companion-app, en la subfase 6.6.
 - **Conflictos en las presentaciones:** la falla del 2026-12-20 y el aviso falso con dos guardados seguidos desde un solo dispositivo quedaron corregidos ese mismo día, en companion-api y en la app, y comprobados en el HONOR con `cifrada2`. Commits `753e8dd` (companion-api) y `1893685` (companion-app), publicados el 2026-12-21. La instalación principal todavía no tiene el cambio.
 - **Inactivación vencida:** corregida en companion-api el 2026-12-21 (commit `7983ae4`, publicado ese día) y probada solo con pruebas automáticas en el orden edición → inactivación (arriba). Falta una prueba con dos transacciones simultáneas y verla en un dispositivo. La app no cambió su código; su `schema.ts` generado ya trae la descripción nueva del contrato (commit `1893685`, publicado).
