@@ -1,6 +1,6 @@
 # ADR 0006: PowerSync en la app de escritorio (Tauri)
 
-**Estado:** aceptado (2026-12-26). El propietario eligió el motor web, con una sola conexión por ventana, y descartó el nativo. La decisión está tomada; el cambio en companion-app que la aplica todavía no está hecho (abajo, «Pendiente»).
+**Estado:** aceptado (2026-12-26). El propietario eligió el motor web, con una sola conexión por ventana, y descartó el nativo. El cambio que la aplica ya está en companion-app (abajo, «Aplicado en companion-app»).
 
 ## Contexto
 
@@ -62,17 +62,19 @@ Cada entorno del escritorio tiene su identificador, y de él sale su carpeta: `%
 
 ## Riesgos y límites
 
-- **El almacén no está protegido contra la falta de disco.** `navigator.storage.persisted()` respondió `false`: si al equipo le falta espacio, WebView2 podría borrar la base con las ventas sin subir. Pedir la persistencia al abrir por primera vez no la concedió; pedirla después, con la sesión ya en uso, sí. Hay que pedirla y revisar la respuesta, sin darla por hecha.
+- **El almacén no está protegido contra la falta de disco.** `navigator.storage.persisted()` respondió `false`: si al equipo le falta espacio, WebView2 podría borrar la base con las ventas sin subir. En la evaluación, pedir la persistencia al abrir por primera vez no la concedió y pedirla después sí; en la prueba final se negó siempre, también con la sesión en uso y en la segunda apertura. La app la pide en cada apertura, pero **hoy no se puede contar con ella**, y la app no avisa si se niega.
 - **La base está en claro en el disco**, con cualquiera de los motores. Es la misma decisión abierta de la web (opción A o B) del [ADR 0005](0005-cifrado-de-la-base-local.md).
-- **Sin probar:** un corte de energía real (solo se terminó el proceso), el inicio de sesión del escritorio (subfase 8.7; la prueba entró con el emulador desde código de la copia), el cierre de sesión con limpieza de la base, un catálogo mayor y el uso durante varios días.
+- **Sin probar:** un corte de energía real (solo se terminó el proceso), una cuenta real de Google (la 8.7 se probó con el emulador), un catálogo mayor y el uso durante varios días.
 
-## Pendiente
+## Aplicado en companion-app
 
-En companion-app, en un cambio aparte y con autorización:
+Los tres ajustes se publicaron el 2026-12-26 (commits `21974d0` y `f0b3d2b`):
 
-1. Poner `enableMultiTabs: false` solo en el escritorio, sin cambiar el navegador.
-2. Agregar el origen de PowerSync a `connect-src` de la política de contenido, por entorno, como ya se hace con la API. Sin esto la ventana no llega al servicio. Esa dirección hoy la entrega la API junto con el token (`COMPANION_POWERSYNC_URL`), así que la compilación del escritorio no la conoce: hará falta declararla en las variables de la app.
-3. Pedir el almacenamiento persistente cuando ya hay sesión y avisar si no se concede.
+1. **Una conexión por ventana.** `enableMultiTabs: false`, solo en el escritorio. El navegador no cambia.
+2. **PowerSync en la política de contenido.** Su origen entra en `connect-src`, por entorno. La app recibe esa dirección de la API junto con el token, así que la compilación del escritorio la pide aparte, en `COMPANION_POWERSYNC_URL`. Debe ser idéntica a la de companion-api: `localhost` y `127.0.0.1` cuentan como direcciones distintas.
+3. **Almacenamiento persistente.** Se pide en cada apertura y la app abre igual si se niega. No se avisa a la persona.
+
+Ese mismo día, con el inicio de sesión de la subfase 8.7, se comprobaron en la ventana real contra `dev`: el catálogo bajó completo, y al cerrar y volver a abrir la app entró sin pedir acceso y siguió sincronizando.
 
 El bloqueo de la recarga de la 8.2 se conserva: aunque recargar ya no rompa la base, se perdería lo que se está capturando.
 
