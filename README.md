@@ -158,6 +158,12 @@ Fijado el 2026-12-29. Manda sobre el número de las fases.
 - Sin facturación electrónica, CFDI ni PAC. Los impuestos se manejan en el catálogo para calcular el total del ticket.
 - **Los servidores son PC propias, una principal y una de respaldo, y la app llega a ellas con HTTPS, nunca por una VPN** (decisión del propietario del 2026-12-29, Fase 21). Por ahora, solo en red local.
 - **El servidor inicia la sesión con Firebase y Google, no el dispositivo** (decisión del propietario del 2026-12-29, Fase 20).
+- **Decisiones del propietario del 2026-12-29 sobre la auditoría** (se aplican en la Fase 22):
+  - **Formas de pago:** un catálogo fijo con las claves del SAT. El negocio solo activa o desactiva. Es solo el catálogo: sigue sin haber facturación, CFDI, RFC del cliente ni PAC.
+  - **Tope de descuento por rol:** Cajero 0 %, Gerente 20 %, Administrador y Propietario sin tope. Los demás roles no descuentan. El descuento VIP lo autoriza quien lo configura en el cliente, así que no cuenta para el tope de quien cobra.
+  - **Venta ya cobrada sin conexión** que dejó de cumplir una regla: se acepta siempre y queda marcada para revisión.
+  - **Costos:** solo los ven Propietario, Administrador y Gerente.
+  - **Historial en cada equipo:** bajan las ventas de los últimos 90 días. Lo anterior se consulta con conexión.
 - Sin scripts ni infraestructura de despliegue, salvo los de la Fase 21.
 - **Experiencia según el giro y la complejidad del negocio** (principio del propietario del 2026-12-22, [UX-01](https://github.com/AltairFer2/companion-app/blob/main/docs/requisitos/ux-01-experiencia-por-giro.md)). La API aporta giros, sugerencias y propiedades del negocio con los mecanismos que ya tiene. El giro orienta: no limita lo que se puede registrar, no cambia reglas monetarias ni permisos, y cambiarlo no altera datos.
 
@@ -634,17 +640,17 @@ La app y el servidor están en la misma red. No se toca el módem y nada queda a
 **Altas**
 
 - [ ] **A1 Sucursales.** `SaleViewSet` no filtra por sucursal: un gerente limitado a una ve y cancela ventas de otra. Filtrar ventas, créditos y tickets en un solo lugar común.
-- [ ] **A2 Descuentos y fechas.** Cualquier cajero descuenta hasta 100 %, sube por `/sync/upload/` el precio que quiera y registra ventas con fecha de 2001 o de 2099. Falta permiso y tope por rol, y rango de fechas (pregunta 9).
+- [ ] **A2 Descuentos y fechas.** Cualquier cajero descuenta hasta 100 %, sube por `/sync/upload/` el precio que quiera y registra ventas con fecha de 2001 o de 2099. Aplicar el tope por rol: Cajero 0 %, Gerente 20 %, Administrador y Propietario sin tope. Validar también el rango de fechas. Una venta sin conexión con un descuento o un precio fuera de regla se acepta y se marca para revisión, como en A9.
 - [ ] **A3 Abono repetido.** Dos envíos iguales con la misma `Idempotency-Key` registran dos abonos. Usar la protección que ya tienen las ventas.
 - [ ] **A4 Venta a crédito liquidada.** Se puede cancelar sin devolver lo pagado; con abonos parciales sí se impide. Rechazar, o registrar la devolución en el mismo paso.
 - [ ] **A5 Importación sin tope de columnas.** `_unique_columns`, en `common/imports.py`, crece al cubo: un archivo de 5 KB con 4,000 títulos repetidos ocupó 204 s de procesador. Tope de columnas y de tamaño descomprimido.
 - [ ] **A6 Límite de intentos.** Se salta cambiando la cabecera `X-Forwarded-For`. Declarar los proxies de confianza (`NUM_PROXIES`) y contar en Redis, no en la memoria de cada proceso.
 - [ ] **A7 Renovación simultánea.** `refresh` busca el token antes del candado y no lo vuelve a comprobar: seis renovaciones a la vez responden bien, pero solo sirve la última.
 - [ ] **A8 Texto inválido.** Un emoji cortado da error 500 y no se guarda nada del lote de `/sync/upload/`. Responder 400 y apartar solo esa operación.
-- [ ] **A9 Venta ya cobrada sin conexión.** Se rechaza si después se inactivó el producto o la forma de pago (pregunta 9).
+- [ ] **A9 Venta ya cobrada sin conexión.** Se rechaza si después se inactivó el producto o la forma de pago. Aceptarla siempre con los datos del momento del cobro, marcarla para revisión y dar una forma de consultarlas. El aislamiento entre negocios y sucursales se sigue exigiendo.
 - [ ] **A10 Bajas sin salida.** Se puede inactivar la única sucursal y todas las formas de pago. Impedir la última sucursal y la última forma en efectivo.
 - [ ] **A11 Cliente con saldo.** Al inactivarlo desaparece de `/credit-accounts/` aunque deba. Impedir la baja o seguir mostrándolo.
-- [ ] **A12 Datos de más.** Cajero, Almacenista y Consulta reciben el costo de los productos, y `powersync/sync-config.yaml` baja ventas y clientes a cualquier rol aunque la API se los niegue. Permiso para ver costos y reglas por rol (pregunta 9).
+- [ ] **A12 Datos de más.** Cajero, Almacenista y Consulta reciben el costo de los productos, y `powersync/sync-config.yaml` baja ventas y clientes a cualquier rol aunque la API se los niegue. Un permiso para ver costos, solo de Propietario, Administrador y Gerente, que se respete en la API y en la sincronización, y reglas de sincronización por rol.
 
 **Medias**
 
@@ -658,7 +664,7 @@ La app y el servidor están en la misma red. No se toca el módem y nada queda a
 - [ ] **M20 Red local.** PowerSync escucha en toda la red. En `dev`, solo en `127.0.0.1`.
 - [ ] **Nombres repetidos.** «efectivo» y «EFECTIVO», o dos clientes con el mismo teléfono, se aceptan sin aviso.
 
-**Formas de pago con el catálogo del SAT** *(propuesta del propietario; falta confirmar que cambia la regla de no usar claves del SAT, pregunta 9)*
+**Formas de pago con el catálogo del SAT** *(decidido por el propietario el 2026-12-29)*
 
 - [ ] **Catálogo global `cat_forma_pago`** con la clave del SAT: 01 efectivo, 02 cheque, 03 transferencia, 04 tarjeta de crédito, 05 monedero electrónico, 08 vales de despensa, 28 tarjeta de débito y 99 por definir. Cotejar con el catálogo oficial `c_FormaPago` antes de la migración.
 - [ ] **El negocio solo activa o desactiva.** Desaparecen el alta y la edición de formas de pago. Efectivo no se puede apagar.
@@ -669,7 +675,7 @@ Esto **no agrega facturación**, CFDI ni PAC.
 
 **Recursos**
 
-- [ ] **Sincronizar menos.** Bajan 33 catálogos y la app menciona 8; bajan todas las ventas desde siempre (pregunta 9).
+- [ ] **Sincronizar menos.** Bajan 33 catálogos y la app menciona 8; bajan todas las ventas desde siempre. Bajar solo los catálogos que la app usa y las ventas de los últimos 90 días, y consultar lo anterior con conexión. Una venta sin subir nunca se quita del equipo.
 - [ ] **Bitácora.** Ya ocupa el 46 % de la base de `dev`. Medir con datos de volumen y proponer cómo archivar sin borrar.
 - [ ] **Prueba conjunta** de la app y la API: vender, abonar y cancelar. Habría encontrado C3.
 
@@ -712,12 +718,8 @@ Los marcados se comprobaron el 2026-12-28 con la suite completa: 568 pruebas en 
 6. **Proteger `main` (subfase 2.7).** Es un cambio en la configuración del repositorio en GitHub: lo decide el propietario.
 7. **Políticas de los requisitos del 2026-12-22.** Siguen sin decidir y están en la sección «Decisiones pendientes del propietario» de [DEV-01](docs/requisitos/dev-01-devoluciones-y-cambios.md), [SUE-01](docs/requisitos/sue-01-sueldos.md), [GAS-01](docs/requisitos/gas-01-gastos-personales-y-negocio.md) y [UX-01](https://github.com/AltairFer2/companion-app/blob/main/docs/requisitos/ux-01-experiencia-por-giro.md). Condicionan solo la parte que las necesita.
 8. **Con qué se identifica quien entra con contraseña (Fase 20).** Recomendado: su correo, porque sirve para recuperar la contraseña y para unir la cuenta con la de Google. Un nombre de usuario aparte exige una columna y reglas nuevas, y quien no tenga correo dependería del propietario para recuperar su acceso.
-9. **Decisiones de la auditoría (Fase 22).** Mientras el propietario no diga otra cosa, no se aplican. Recomendación de cada una:
-   - Formas de pago con claves del SAT, solo como catálogo: sí.
-   - Tope de descuento por rol: Cajero 0 %, Gerente 20 %, Administrador y Propietario sin tope.
-   - Venta ya cobrada sin conexión que dejó de cumplir una regla: aceptarla siempre y marcarla para revisión.
-   - Quién ve los costos: Propietario, Administrador y Gerente.
-   - Ventas que bajan a cada equipo: las de los últimos 90 días; lo anterior, con conexión.
+
+Resueltas el 2026-12-29: las cinco de la auditoría (formas de pago, descuentos, ventas ya cobradas, costos e historial por equipo). Están en [Decisiones fijas](#decisiones-fijas-de-este-repositorio).
 
 Resueltas el 2026-12-13: los puntos P1 a P9 de la base; ventas y clientes sí se desarrollan; el alcance es el sistema completo; solo Android por ahora; Firebase de `test` es el proyecto de companero-rol y `dev` usa el emulador; repositorios públicos y sin licencia.
 
@@ -776,3 +778,4 @@ Una línea por sesión de trabajo: fecha, fase y qué cambió.
 - 2026-12-26 · Fase 8 de la app · [ADR 0006](docs/adr/0006-powersync-en-tauri.md), PowerSync en la app de escritorio, por la subfase 8.10 de companion-app. Se probaron los dos motores en la ventana real de Tauri en Windows contra `dev`. El propietario eligió el web, con una sola conexión por ventana, y descartó el nativo, en alfa, porque necesitó parches propios para subir ventas. El [ADR 0005](docs/adr/0005-cifrado-de-la-base-local.md) ganó la parte del escritorio: la base queda en claro, igual que en el navegador. En `dev` quedaron seis ventas ficticias de $8.00 (`N-000001`, `N-000002`, `E-000001`, `E-000002`, `U-000001` y `U-000002`) y tres dispositivos `WINDOWS-810-…-PRUEBA`. Solo documentación: sin cambios de código, de migraciones ni del contrato. Para usar el escritorio contra la API local, `COMPANION_ORIGENES_PERMITIDOS` lleva `http://tauri.localhost` en `.env.dev`.
 - 2026-12-28 · Tablero · Estatus al día: diez criterios de aceptación pasan a cumplidos, cada uno con la prueba que lo demuestra; el estado de las fases no cambia. La API se puso en marcha en otro equipo de desarrollo, con PostgreSQL 18 portátil: migraciones 0007 a 0013 aplicadas sobre una base que iba en la 0006, después de respaldarla, y PowerSync 1.23.0 compilado desde su código con el parche de una línea para Windows. Recorrido en un navegador con la app: registro de un negocio, alta de un producto y una venta cobrada, que subió con su folio. 568 pruebas, `ruff`, formato y `mypy` en verde, contrato OpenAPI al día. Solo cambia este archivo.
 - 2026-12-29 · Tablero · Auditoría de las fases construidas, con ataques a la API en una base desechable, un recorrido de la app web y lectura del código: 3 fallas críticas, 15 altas, 20 medias y 9 bajas. Se agregan la Fase 20 (acceso por el servidor, contraseña y registro), la 21 (servidores propios, sin VPN) y la 22 (correcciones), con el orden de trabajo vigente y las decisiones pendientes. También, cómo dirigirse a cada persona. Solo cambia este archivo: ninguna falla está corregida todavía.
+- 2026-12-29 · Tablero · El propietario aprobó las cinco decisiones de la auditoría: formas de pago con el catálogo del SAT, topes de descuento por rol, ventas ya cobradas siempre aceptadas, costos solo para tres roles y 90 días de ventas en cada equipo. Se ajustan la Fase 22 y la regla del SAT en `docs/convenciones-bd.md`. Sin cambios en el código.

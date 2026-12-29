@@ -353,6 +353,6 @@ Nuevos, por las reglas 16 a 19. Están aplicados con la recomendación indicada;
 
 ## 22. Lo que no existe en esta base
 
-- Nada de facturación electrónica: sin RFC del cliente, claves del SAT ni datos de timbrado.
+- Nada de facturación electrónica: sin RFC del cliente ni datos de timbrado. La única clave del SAT es la de `cat_forma_pago`, solo como catálogo (decisión del propietario del 2026-12-29).
 - Nada del DWH: vive en otra base y está en pausa.
 - Nada de Mitsu Asistente: vive en su propia base.
